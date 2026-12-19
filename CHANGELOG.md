@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.3.0] — 2026-12-19
+### Added
+- **Native Media Engine (`engine/NativeMediaEngine.kt`):** ARM64-native codec enumeration, track/resolution/bitrate inspection, real video+audio MP4 muxing via `MediaExtractor`/`MediaMuxer`, and AndroidX Media3 `Transformer 1.4.0`.
+- **Automatic Source-to-Audio Pipeline:** Authorized downloadable videos on the `AUDIO` tab can now be downloaded and converted to MP3/M4A/AAC automatically with zero manual file-selection steps (local file import preserved as an option).
+- **Real Media Container & SHA-256 Verifier (`core/.../MediaIntegrity.kt`):** Validates MP4, M4A, MOV, WebM, MP3, AAC, WAV, FLAC, OGG, PNG, JPEG, WebP, and GIF headers post-download and post-conversion.
+- **Independent `EngineVersionManager`:** Reports engine version, ABI (`arm64-v8a`), codec count, and locks updates during active transfers.
+- **Loading Skeleton:** Smooth preview skeleton on Home while analyzing links.
+- **Real Media Proof Test (`NativeMp3EncoderTest`):** Encodes a genuine 1-second 440Hz stereo MP3 via `de.sciss:jump3r` and verifies MPEG header & file size.
+- **Engine Architecture & License Evaluation:** Added `docs/ENGINE_ARCHITECTURE.md` documenting Seal, NewPipe, yt-dlp, youtubedl-android, cobalt, and retired FFmpegKit.
+
+### Fixed
+- Fixed truncated **`Watch O...`** button on `MediaPreviewSheet` by giving action buttons full responsive width with `maxLines = 1, softWrap = false`.
+
+### Preserved
+- Exact package name (`com.vylo.downloader`), signing key compatibility, liquid-glass UI, logo, themes, bubbles, and animations.
+
 ## [1.2.0] — 2026-12-19
 ### Added
 - **Redesigned `MediaPreviewSheet`:** Three animated tabs (`VIDEO | AUDIO | THUMBNAIL`) with real available format chips, JPG/PNG thumbnail conversion (genuine PNG re-encoding on-device), compact availability banners, Watch Official player button, and direct **Import Owned Video → MP3/M4A/AAC** workflow.

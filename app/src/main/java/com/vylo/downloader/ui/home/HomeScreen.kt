@@ -283,6 +283,28 @@ fun HomeScreen(
             }
         }
 
+        // Animated Loading Skeleton while analyzing
+        if (state.isAnalyzing) {
+            item {
+                GlassCard(cornerRadius = 20.dp, padding = PaddingValues(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(68.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.surfaceVariant.copy(alpha = 0.7f))
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.fillMaxWidth(0.85f).height(14.dp).clip(RoundedCornerShape(8.dp)).background(colors.surfaceVariant.copy(alpha = 0.8f)))
+                            Box(Modifier.fillMaxWidth(0.55f).height(12.dp).clip(RoundedCornerShape(8.dp)).background(colors.surfaceVariant.copy(alpha = 0.6f)))
+                            Box(Modifier.fillMaxWidth(0.35f).height(10.dp).clip(RoundedCornerShape(8.dp)).background(colors.primary.copy(alpha = 0.25f)))
+                        }
+                    }
+                }
+            }
+        }
+
         // Inline Error Card (beautiful & understandable)
         if (state.analysisError != null) {
             item {

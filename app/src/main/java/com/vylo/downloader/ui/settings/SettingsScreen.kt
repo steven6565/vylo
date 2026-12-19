@@ -72,6 +72,7 @@ import com.vylo.downloader.data.AnimationIntensity
 import com.vylo.downloader.data.AppThemePalette
 import com.vylo.downloader.data.ThemeMode
 import com.vylo.downloader.data.UserSettings
+import com.vylo.downloader.engine.EngineStatusInfo
 import com.vylo.downloader.provider.authorized.BackendConnectionStatus
 import com.vylo.downloader.theme.LocalVyloColors
 import com.vylo.downloader.theme.paletteColorsFor
@@ -89,6 +90,7 @@ fun SettingsScreen(
     updateResult: UpdateCheckResult?,
     apkDownloadState: ApkDownloadState,
     backendStatus: BackendConnectionStatus,
+    engineStatus: EngineStatusInfo,
     onPalette: (AppThemePalette) -> Unit,
     onThemeMode: (ThemeMode) -> Unit,
     onBubbles: (Boolean) -> Unit,
@@ -418,10 +420,11 @@ fun SettingsScreen(
             title = { Text("Open-Source Licenses", color = colors.onBackground) },
             text = {
                 Text(
-                    "• Jetpack Compose, Material 3, Room, DataStore, WorkManager, Media3 — Apache 2.0\n" +
+                    "• Jetpack Compose, Material 3, Room, DataStore, WorkManager, Media3 (incl. Transformer) — Apache 2.0\n" +
                         "• Kotlin Coroutines & Koin DI — Apache 2.0\n" +
                         "• OkHttp, Retrofit, Gson, Coil — Apache 2.0\n" +
-                        "• jump3r (pure-Java LAME MP3 encoder) — LGPL v2.1+",
+                        "• jump3r (pure-Java LAME MP3 encoder) — LGPL v2.1+\n\n" +
+                        "Queue/processing UX inspired by open-source architecture patterns from Seal (GPL-3.0); zero Seal code or branding copied.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceMuted
                 )
@@ -453,7 +456,10 @@ fun SettingsScreen(
                         color = colors.onBackground
                     )
                     Text(
-                        "Diagnostics: $diagText",
+                        "Engine: ${engineStatus.engineName} v${engineStatus.engineVersion}\n" +
+                            "Components: Media3 ${engineStatus.media3Version} · ${engineStatus.mp3EncoderName}\n" +
+                            "Runtime: ${engineStatus.diagnosticMessage}\n" +
+                            "Provider: $diagText",
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.onSurfaceMuted
                     )

@@ -1,21 +1,24 @@
-# Test & Verification Results — VYLO v1.2.0
+# Test & Verification Results — VYLO v1.3.0
 
 **Date:** 2026-12-19  
-**Artifact:** `output/VYLO-v1.2.0.apk` (`24,145,808 bytes`, debug-signed with APK Signature Scheme v2)  
-**SHA-256:** `bcdc70838f3028b0405847aee755258f910d72acec71b6dd2b47ef49698e1b70`  
-**Package:** `com.vylo.downloader` · `versionName=1.2.0` · `versionCode=3`  
-**Signing Cert SHA-256 (matches v1.0.0 & v1.1.0):** `b4db4d125d18a0b80c3f4a9e032798eb6cfb524afbec02272d394a611b3ddd30`
+**Artifact:** `output/VYLO-v1.3.0.apk` (`24,473,713 bytes`, debug-signed with APK Signature Scheme v2)  
+**SHA-256:** `20ecbf6af1f3746cc221af0f9ce88172cfd64532db78f10c848593ff8de5db5e`  
+**Package:** `com.vylo.downloader` · `versionName=1.3.0` · `versionCode=4`  
+**Signing Cert SHA-256 (matches v1.0.0–v1.2.0):** `b4db4d125d18a0b80c3f4a9e032798eb6cfb524afbec02272d394a611b3ddd30`
 
-## Automated Tests (23/23 Passed)
+## Automated Tests (27/27 Passed)
 - `:core:test` (`CoreLogicTest`): **9/9 passed**
+- `:core:test` (`MediaIntegrityTest`): **3/3 passed** (MP4 `ftyp`, WebM `EBML`, PNG, JPEG, MP3 sync, mismatch/empty rejection, SHA-256)
 - `:app:testDebugUnitTest` (`LinkAnalyzerTest`): **6/6 passed**
-- `backend/test_backend.py` (with stubbed ASGI/HTTP modules in Termux Python 3.14): **8/8 passed** (including TTL cache eviction/expiry, sliding-window rate limiter, format validation, SSRF protection, YouTube/Instagram URL parsing, Unicode hashtags/mentions, ISO durations)
+- `:app:testDebugUnitTest` (`NativeMp3EncoderTest`): **1/1 passed** — **Real media output produced:** `25,077 bytes`, 1s 440Hz stereo @192kbps, verified `mp3` header, SHA-256 `ba1181b4ad7929bc27c6952b3174cc43bce6399cbe05c302a615400355bc0731`
+- `backend/test_backend.py`: **8/8 passed** (TTL cache, sliding rate limiter, format validation, SSRF guard, parsers, Unicode hashtags)
 
-## Gradle Build
-- `clean assembleDebug :core:test :app:testDebugUnitTest` with native Termux `aapt2`: **BUILD SUCCESSFUL** (0 errors, 0 Kotlin warnings)
+## Live Media Checks
+- Live YouTube official thumbnail download (`hqdefault.jpg`): `16 KB`, JPEG magic `FF D8 FF` verified.
+- Meta Graph `v25.0` tokenless `instagram_oembed`: Confirmed active endpoint.
+- Gradle build (`assembleDebug :core:test :app:testDebugUnitTest` with native Termux `aapt2`): **BUILD SUCCESSFUL** (0 errors, 0 Kotlin warnings).
 
-## Live Checks & Blockers
-- Meta Graph `v25.0` tokenless `instagram_oembed`: Confirmed live endpoint (no access token required).
-- YouTube official oEmbed: Confirmed live (`200 OK`).
-- YouTube Data API v3 key check: Returned `"Permission denied on the service."` — YouTube Data API v3 must be enabled on the Google Cloud project before placing the key into Render's `YOUTUBE_API_KEY` environment variable (never embedded in the APK/repo).
-- Render deployment blocker: No Render CLI/account session is present in this Termux environment, so no fake backend URL was invented. Deploy directly via `render.yaml` on Render's free tier and pass `-PvyloBackendUrl=https://<service>.onrender.com` if baking in a default URL.
+## Honest Limitations & External Notes
+- No ADB/emulator is attached inside this Termux container, so interactive on-device UI gestures (in-place upgrade install, Media3 ExoPlayer playback screen, Share Sheet, notifications) should be smoke-tested after tapping `/sdcard/Download/VYLO-v1.3.0.apk`.
+- `com.arthenica:ffmpeg-kit` is retired (`404` on Maven Central); VYLO uses maintained Google **Media3 Transformer 1.4.0** + native Android `MediaExtractor`/`MediaMuxer`/`MediaCodec` + pure-Java LGPL **`de.sciss:jump3r:1.0.5`**.
+- `yt-dlp`, `youtubedl-android`, and `NewPipeExtractor` are intentionally excluded to respect platform access protections and avoid +60–100 MB APK bloat.

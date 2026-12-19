@@ -217,6 +217,7 @@ private fun VyloAppRoot(viewModel: MainViewModel) {
                         updateResult = updateResult,
                         apkDownloadState = apkDownloadState,
                         backendStatus = backendStatus,
+                        engineStatus = viewModel.currentEngineStatus(),
                         onPalette = viewModel::setThemePalette,
                         onThemeMode = viewModel::setThemeMode,
                         onBubbles = viewModel::setBubblesEnabled,
@@ -256,6 +257,11 @@ private fun VyloAppRoot(viewModel: MainViewModel) {
                 onDismiss = viewModel::dismissPreviewSheet,
                 onDownloadFormat = { fmt ->
                     viewModel.downloadFormat(meta, fmt)
+                    viewModel.dismissPreviewSheet()
+                    selectedTab = VyloTab.DOWNLOADS
+                },
+                onAutoExtractAudio = { videoFmt, audioFmt, audioQ ->
+                    viewModel.extractAudioFromAuthorizedVideo(meta, videoFmt, audioFmt, audioQ)
                     viewModel.dismissPreviewSheet()
                     selectedTab = VyloTab.DOWNLOADS
                 },

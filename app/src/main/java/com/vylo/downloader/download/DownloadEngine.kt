@@ -10,13 +10,18 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.vylo.downloader.R
+import com.vylo.downloader.converter.AudioExportFormat
+import com.vylo.downloader.converter.ConversionResult
+import com.vylo.downloader.converter.MediaConverter
 import com.vylo.downloader.data.DownloadDao
 import com.vylo.downloader.data.DownloadEntity
 import com.vylo.downloader.data.PreferencesManager
+import com.vylo.core.AudioQuality
 import com.vylo.core.DownloadStatus
 import com.vylo.core.FormatCategory
 import com.vylo.core.MediaCategory
 import com.vylo.core.MediaFormatOption
+import com.vylo.core.MediaIntegrity
 import com.vylo.core.Platform
 import com.vylo.core.TextTools
 import com.vylo.downloader.storage.StorageManager
@@ -64,11 +69,46 @@ class DownloadEngine(
     private val preferencesManager: PreferencesManager,
     private val storageManager: StorageManager,
     private val okHttpClient: OkHttpClient,
-    private val notificationHelper: DownloadNotificationHelper
+    private val notificationHelper: DownloadNotificationHelper,
+    private val mediaConverter: MediaConverter? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val queueMutex = Mutex()
+    private val pendingAudioExtractions = ConcurrentHashMap<String, Pair<AudioExportFormat, AudioQuality>>()
+
+    fun activeTransferCount(): Int = activeJobs.entries.count { it.value.isActive }
+
+    /**
+     * Seamlessly downloads an authorized video source and automatically extracts/converts
+     * it to MP3, M4A, or AAC in Download/VYLO/Music with zero manual file-selection steps.
+     */
+    suspend fun enqueueAutoAudioExtraction(
+        sourceUrl: String,
+        title: String,
+        platform: Platform,
+        creatorName: String?,
+        thumbnailUrl: String?,
+        durationSeconds: Long?,
+        videoFormat: MediaFormatOption,
+        targetFormat: AudioExportFormat,
+        quality: AudioQuality
+    ): EnqueueResult {
+        val result = enqueueFormat(
+            sourceUrl = sourceUrl,
+            title = title,
+            platform = platform,
+            creatorName = creatorName,
+            thumbnailUrl = thumbnailUrl,
+            durationSeconds = durationSeconds,
+            format = videoFormat,
+            allowDuplicate = true
+        )
+        if (result is EnqueueResult.Enqueued) {
+            pendingAudioExtractions[result.entity.id] = targetFormat to quality
+        }
+        return result
+    }
 
     init {
         // Recover interrupted downloads from previous process kill cleanly
@@ -383,6 +423,14 @@ class DownloadEngine(
                     }
                 }
 
+                // Verify container integrity (magic bytes + non-empty + SHA-256)
+                val integrity = MediaIntegrity.verifyFile(fileToSave, item.extension)
+                if (!integrity.valid && integrity.formatDetected != "unknown") {
+                    tempConvertedPng?.delete()
+                    fail(item, "File integrity check failed: ${integrity.detail}", settings.notificationsEnabled)
+                    return
+                }
+
                 // Atomically commit into Android MediaStore
                 val savedUri = storageManager.saveFileToMediaStore(
                     sourceFile = fileToSave,
@@ -396,6 +444,45 @@ class DownloadEngine(
                 partFile.delete()
                 downloadDao.markCompleted(downloadId, savedUri.toString(), finalSize)
                 notificationHelper.showCompleted(downloadId, item.title, finalSize, settings.notificationsEnabled)
+
+                // If user requested automatic audio extraction from this authorized video, run conversion right away!
+                val extractionRequest = pendingAudioExtractions.remove(downloadId)
+                if (extractionRequest != null && mediaConverter != null) {
+                    val (audioFmt, audioQual) = extractionRequest
+                    notificationHelper.showProgress(
+                        downloadId = "${downloadId}_audio",
+                        title = "Extracting ${audioFmt.label} · ${item.title}",
+                        downloadedBytes = 0L,
+                        totalBytes = 100L,
+                        speedBytesPerSec = 0L,
+                        enabled = settings.notificationsEnabled
+                    )
+                    when (
+                        val conv = mediaConverter.convertToAudio(
+                            sourceUri = savedUri,
+                            outputBaseName = item.title,
+                            targetFormat = audioFmt,
+                            quality = audioQual,
+                            onProgress = { pct ->
+                                notificationHelper.showProgress(
+                                    downloadId = "${downloadId}_audio",
+                                    title = "Extracting ${audioFmt.label} · ${item.title}",
+                                    downloadedBytes = (pct * 100f).toLong(),
+                                    totalBytes = 100L,
+                                    speedBytesPerSec = 0L,
+                                    enabled = settings.notificationsEnabled
+                                )
+                            }
+                        )
+                    ) {
+                        is ConversionResult.Success -> {
+                            notificationHelper.showCompleted("${downloadId}_audio", conv.fileName, conv.sizeBytes, settings.notificationsEnabled)
+                        }
+                        is ConversionResult.Failure -> {
+                            notificationHelper.showFailed("${downloadId}_audio", item.title, conv.message, settings.notificationsEnabled)
+                        }
+                    }
+                }
             }
         } catch (ce: CancellationException) {
             throw ce

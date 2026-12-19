@@ -12,8 +12,8 @@ android {
         applicationId = "com.vylo.downloader"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -140,10 +140,11 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-video:2.7.0")
 
-    // Local Media Playback: AndroidX Media3 (ExoPlayer)
+    // Local Media Playback & Native Transformer: AndroidX Media3
     implementation("androidx.media3:media3-exoplayer:1.4.0")
     implementation("androidx.media3:media3-ui:1.4.0")
     implementation("androidx.media3:media3-session:1.4.0")
+    implementation("androidx.media3:media3-transformer:1.4.0")
 
     // Background downloads: WorkManager
     implementation("androidx.work:work-runtime-ktx:2.9.1")

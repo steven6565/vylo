@@ -7,6 +7,8 @@ import com.vylo.downloader.data.PreferencesManager
 import com.vylo.downloader.data.VyloDatabase
 import com.vylo.downloader.download.DownloadEngine
 import com.vylo.downloader.download.DownloadNotificationHelper
+import com.vylo.downloader.engine.EngineVersionManager
+import com.vylo.downloader.engine.NativeMediaEngine
 import com.vylo.downloader.parser.LinkAnalyzer
 import com.vylo.downloader.player.MediaPlayerController
 import com.vylo.downloader.provider.authorized.AuthorizedBackendClient
@@ -59,9 +61,11 @@ val appModule = module {
     single { YouTubeMetadataProvider(get(), get(), get()) }
     single { LinkAnalyzer(get(), get(), get()) }
 
-    single { DownloadEngine(androidContext(), get(), get(), get(), get(), get()) }
     single { MediaConverter(androidContext(), get(), get()) }
+    single { NativeMediaEngine(androidContext()) }
+    single { DownloadEngine(androidContext(), get(), get(), get(), get(), get(), get()) }
     single { UpdateManager(get()) }
+    single { EngineVersionManager(get(), get()) }
     single { MediaPlayerController(androidContext()) }
 
     viewModel {
@@ -75,7 +79,8 @@ val appModule = module {
             mediaConverter = get(),
             updateManager = get(),
             playerController = get(),
-            backendClient = get()
+            backendClient = get(),
+            engineVersionManager = get()
         )
     }
 }

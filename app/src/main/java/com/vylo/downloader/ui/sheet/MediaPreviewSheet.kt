@@ -106,6 +106,7 @@ fun MediaPreviewSheet(
     metadata: MediaItemMetadata,
     onDismiss: () -> Unit,
     onDownloadFormat: (MediaFormatOption) -> Unit,
+    onAutoExtractAudio: (MediaFormatOption, AudioExportFormat, AudioQuality) -> Unit,
     onConvertImportedMedia: (Uri, AudioExportFormat, AudioQuality, String) -> Unit,
     onToast: (String) -> Unit
 ) {
@@ -352,39 +353,47 @@ fun MediaPreviewSheet(
                                 CompactAvailabilityBanner(
                                     message = "No direct authorized video stream for this link. Watch officially or import your own copy."
                                 )
-                                Row(
+                                // Full-width stacked buttons so labels NEVER truncate ("Watch O...") on any screen size!
+                                Column(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     if (!metadata.officialPlaybackUrl.isNullOrBlank()) {
                                         LiquidGradientButton(
-                                            text = "Watch Official",
+                                            text = "Watch on ${metadata.platform.displayName}",
                                             icon = Icons.AutoMirrored.Rounded.OpenInNew,
                                             onClick = {
                                                 runCatching {
                                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(metadata.officialPlaybackUrl)))
                                                 }.onFailure { onToast("No app available to open link.") }
                                             },
-                                            modifier = Modifier.weight(1f),
-                                            height = 48.dp
+                                            modifier = Modifier.fillMaxWidth(),
+                                            height = 50.dp
                                         )
                                     }
                                     Surface(
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(16.dp),
                                         color = colors.surfaceVariant,
-                                        border = BorderStroke(1.dp, colors.glassBorder.copy(alpha = 0.25f)),
+                                        border = BorderStroke(1.dp, colors.glassBorder.copy(alpha = 0.28f)),
                                         modifier = Modifier
-                                            .weight(1f)
+                                            .fillMaxWidth()
                                             .height(48.dp)
                                             .clickable { importVideoLauncher.launch(arrayOf("video/*")) }
                                     ) {
                                         Row(
+                                            modifier = Modifier.padding(horizontal = 16.dp),
                                             horizontalArrangement = Arrangement.Center,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Icon(Icons.Rounded.FileUpload, contentDescription = null, tint = colors.tertiary, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Import Owned", style = MaterialTheme.typography.labelLarge, color = colors.onBackground)
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                "Import Owned Video",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = colors.onBackground,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
                                         }
                                     }
                                 }
@@ -413,8 +422,13 @@ fun MediaPreviewSheet(
                                     )
                                 }
                             } else {
+                                val sourceVideo = videoFormats.firstOrNull()
                                 CompactAvailabilityBanner(
-                                    message = "Convert a video or audio file from your device into MP3, M4A, or AAC."
+                                    message = if (sourceVideo != null) {
+                                        "Extract ${localConvertFmt.label} automatically from this video, or pick a local file."
+                                    } else {
+                                        "Convert a video or audio file from your device into MP3, M4A, or AAC."
+                                    }
                                 )
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     AudioExportFormat.entries.forEach { fmt ->
@@ -450,12 +464,36 @@ fun MediaPreviewSheet(
                                         }
                                     }
                                 }
-                                LiquidGradientButton(
-                                    text = "Pick File & Convert to ${localConvertFmt.label}",
-                                    icon = Icons.Rounded.FileUpload,
-                                    onClick = { importVideoLauncher.launch(arrayOf("video/*", "audio/*")) },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                                if (sourceVideo != null) {
+                                    LiquidGradientButton(
+                                        text = "Extract ${localConvertFmt.label} (${localConvertQuality.kbps} kbps)",
+                                        icon = Icons.Rounded.Download,
+                                        onClick = { onAutoExtractAudio(sourceVideo, localConvertFmt, localConvertQuality) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = colors.surfaceVariant,
+                                        border = BorderStroke(1.dp, colors.glassBorder.copy(alpha = 0.25f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(46.dp)
+                                            .clickable { importVideoLauncher.launch(arrayOf("video/*", "audio/*")) }
+                                    ) {
+                                        Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Rounded.FileUpload, contentDescription = null, tint = colors.tertiary, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Or Pick Local File", style = MaterialTheme.typography.labelLarge, color = colors.onBackground, maxLines = 1)
+                                        }
+                                    }
+                                } else {
+                                    LiquidGradientButton(
+                                        text = "Pick File & Convert to ${localConvertFmt.label}",
+                                        icon = Icons.Rounded.FileUpload,
+                                        onClick = { importVideoLauncher.launch(arrayOf("video/*", "audio/*")) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                             }
                         }
                     }

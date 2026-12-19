@@ -29,6 +29,8 @@ import com.vylo.downloader.data.ThemeMode
 import com.vylo.downloader.data.UserSettings
 import com.vylo.downloader.download.DownloadEngine
 import com.vylo.downloader.download.EnqueueResult
+import com.vylo.downloader.engine.EngineStatusInfo
+import com.vylo.downloader.engine.EngineVersionManager
 import com.vylo.downloader.parser.LinkAnalyzer
 import com.vylo.downloader.player.MediaPlayerController
 import com.vylo.downloader.player.PlaybackUiState
@@ -77,7 +79,8 @@ class MainViewModel(
     private val mediaConverter: MediaConverter,
     private val updateManager: UpdateManager,
     val playerController: MediaPlayerController,
-    private val backendClient: AuthorizedBackendClient
+    private val backendClient: AuthorizedBackendClient,
+    private val engineVersionManager: EngineVersionManager
 ) : ViewModel() {
 
     val settings: StateFlow<UserSettings> = preferencesManager.settings
@@ -247,6 +250,38 @@ class MainViewModel(
                     _homeState.value = _homeState.value.copy(duplicateCandidate = meta to format)
                 }
                 is EnqueueResult.Error -> emitToast(res.message)
+            }
+        }
+    }
+
+    fun currentEngineStatus(): EngineStatusInfo =
+        engineVersionManager.currentStatus(downloadEngine.activeTransferCount())
+
+    fun extractAudioFromAuthorizedVideo(
+        meta: MediaItemMetadata,
+        videoFormat: MediaFormatOption,
+        audioFormat: AudioExportFormat,
+        quality: AudioQuality
+    ) {
+        viewModelScope.launch {
+            when (
+                val res = downloadEngine.enqueueAutoAudioExtraction(
+                    sourceUrl = meta.canonicalUrl,
+                    title = meta.title,
+                    platform = meta.platform,
+                    creatorName = meta.creatorName,
+                    thumbnailUrl = meta.thumbnailUrl ?: meta.coverUrl,
+                    durationSeconds = meta.durationSeconds,
+                    videoFormat = videoFormat,
+                    targetFormat = audioFormat,
+                    quality = quality
+                )
+            ) {
+                is EnqueueResult.Enqueued -> {
+                    emitToast("Downloading & converting to ${audioFormat.label} (${quality.kbps} kbps)…")
+                }
+                is EnqueueResult.Error -> emitToast(res.message)
+                is EnqueueResult.Duplicate -> Unit
             }
         }
     }
