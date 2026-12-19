@@ -32,7 +32,12 @@ data class DownloadEntity(
     val eTag: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
-    val completedAt: Long? = null
+    val completedAt: Long? = null,
+    val isEngineTask: Boolean = false,
+    val engineFormatSelector: String? = null,
+    val engineMergeFormat: String? = null,
+    val engineExtractAudio: String? = null,
+    val engineAudioKbps: Int? = null
 )
 
 @Entity(tableName = "analysis_history")

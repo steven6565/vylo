@@ -420,11 +420,15 @@ fun SettingsScreen(
             title = { Text("Open-Source Licenses", color = colors.onBackground) },
             text = {
                 Text(
-                    "• Jetpack Compose, Material 3, Room, DataStore, WorkManager, Media3 (incl. Transformer) — Apache 2.0\n" +
-                        "• Kotlin Coroutines & Koin DI — Apache 2.0\n" +
-                        "• OkHttp, Retrofit, Gson, Coil — Apache 2.0\n" +
+                    "• VYLO – Media Downloader (this repository) — GNU GPL v3.0\n" +
+                        "• youtubedl-android & ffmpeg (io.github.junkfood02.youtubedl-android) — GPL-3.0\n" +
+                        "• yt-dlp — Unlicense / public domain\n" +
+                        "• FFmpeg — LGPL v2.1+ / GPL v3.0\n" +
+                        "• Architecture inspired by JunkFood02/Seal — GPL-3.0 (original VYLO branding & UI)\n" +
+                        "• Jetpack Compose, Material 3, Room, DataStore, WorkManager, Media3 — Apache 2.0\n" +
+                        "• Kotlin Coroutines, Koin, OkHttp, Retrofit, Gson, Coil — Apache 2.0\n" +
                         "• jump3r (pure-Java LAME MP3 encoder) — LGPL v2.1+\n\n" +
-                        "Queue/processing UX inspired by open-source architecture patterns from Seal (GPL-3.0); zero Seal code or branding copied.",
+                        "Full corresponding source code is published at github.com/steven6565/vylo.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceMuted
                 )

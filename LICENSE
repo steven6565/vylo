@@ -1,0 +1,32 @@
+GNU GENERAL PUBLIC LICENSE
+Version 3, 29 June 2007
+
+VYLO – Media Downloader
+Copyright (C) 2026 Suhail Butt
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+Full GPL-3.0 license text: https://www.gnu.org/licenses/gpl-3.0.txt
+
+Third-Party Attributions:
+- io.github.junkfood02.youtubedl-android (library & ffmpeg) — GPL-3.0
+  https://github.com/JunkFood02/youtubedl-android
+  https://github.com/yausername/youtubedl-android
+- yt-dlp — The Unlicense
+  https://github.com/yt-dlp/yt-dlp
+- FFmpeg — LGPL v2.1+ / GPL v3.0
+  https://ffmpeg.org/
+- Architecture reference: JunkFood02/Seal — GPL-3.0
+  https://github.com/JunkFood02/Seal (No Seal branding or UI copied.)
+- de.sciss:jump3r — LGPL v2.1+
+- AndroidX / Jetpack Compose / Media3 / Room / WorkManager / Koin / OkHttp / Retrofit / Coil — Apache 2.0
+
+Corresponding source code: https://github.com/steven6565/vylo

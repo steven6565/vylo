@@ -16,6 +16,7 @@ import com.vylo.downloader.converter.MediaConverter
 import com.vylo.downloader.data.DownloadDao
 import com.vylo.downloader.data.DownloadEntity
 import com.vylo.downloader.data.PreferencesManager
+import com.vylo.downloader.engine.SealEngine
 import com.vylo.core.AudioQuality
 import com.vylo.core.DownloadStatus
 import com.vylo.core.FormatCategory
@@ -70,7 +71,8 @@ class DownloadEngine(
     private val storageManager: StorageManager,
     private val okHttpClient: OkHttpClient,
     private val notificationHelper: DownloadNotificationHelper,
-    private val mediaConverter: MediaConverter? = null
+    private val mediaConverter: MediaConverter? = null,
+    private val sealEngine: SealEngine? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<String, Job>()
@@ -133,7 +135,14 @@ class DownloadEngine(
 
         if (!allowDuplicate) {
             val existing = downloadDao.findByDownloadUrl(format.url)
-            if (existing != null) {
+            val isSameFormat = existing != null && (
+                !format.isEngineTask || (
+                    existing.engineFormatSelector == format.formatSelector &&
+                        existing.engineExtractAudio == format.extractAudioFormat &&
+                        existing.engineAudioKbps == format.bitrateKbps
+                    )
+                )
+            if (isSameFormat && existing != null) {
                 return EnqueueResult.Duplicate(existing)
             }
         }
@@ -177,7 +186,12 @@ class DownloadEngine(
             speedBytesPerSec = 0L,
             status = DownloadStatus.QUEUED.name,
             qualityLabel = format.qualityTag ?: format.label,
-            durationSeconds = durationSeconds
+            durationSeconds = durationSeconds,
+            isEngineTask = format.isEngineTask,
+            engineFormatSelector = format.formatSelector,
+            engineMergeFormat = format.mergeOutputFormat,
+            engineExtractAudio = format.extractAudioFormat,
+            engineAudioKbps = format.bitrateKbps
         )
 
         downloadDao.insert(entity)
@@ -218,6 +232,7 @@ class DownloadEngine(
     }
 
     suspend fun pause(downloadId: String) {
+        sealEngine?.cancel(downloadId)
         activeJobs[downloadId]?.cancel()
         activeJobs.remove(downloadId)
         downloadDao.updateStatus(downloadId, DownloadStatus.PAUSED.name)
@@ -243,6 +258,7 @@ class DownloadEngine(
     }
 
     suspend fun cancel(downloadId: String) {
+        sealEngine?.cancel(downloadId)
         activeJobs[downloadId]?.cancel()
         activeJobs.remove(downloadId)
         storageManager.deleteTempPart(downloadId)
@@ -252,6 +268,7 @@ class DownloadEngine(
     }
 
     suspend fun deleteEntry(entity: DownloadEntity, deleteFileFromStorage: Boolean) {
+        sealEngine?.cancel(entity.id)
         activeJobs[entity.id]?.cancel()
         activeJobs.remove(entity.id)
         storageManager.deleteTempPart(entity.id)
@@ -277,6 +294,12 @@ class DownloadEngine(
                 DownloadStatus.PAUSED.name,
                 errorMessage = "Waiting for Wi-Fi (Wi-Fi-only mode enabled)."
             )
+            return
+        }
+
+        // Route native SealEngine (yt-dlp + FFmpeg) tasks through YoutubeDL.execute()
+        if (item.isEngineTask && sealEngine != null) {
+            executeSealEngineTask(item, settings)
             return
         }
 
@@ -493,6 +516,91 @@ class DownloadEngine(
         } catch (e: Exception) {
             fail(item, e.localizedMessage ?: "Unexpected error while saving file.", settings.notificationsEnabled)
         }
+    }
+
+    private suspend fun executeSealEngineTask(item: DownloadEntity, settings: com.vylo.downloader.data.UserSettings) {
+        val downloadId = item.id
+        val outDir = java.io.File(context.cacheDir, "vylo_engine/$downloadId/out")
+        val tmpDir = java.io.File(context.cacheDir, "vylo_engine/$downloadId/tmp")
+        downloadDao.updateStatus(downloadId, DownloadStatus.DOWNLOADING.name, errorMessage = null)
+
+        var lastPersist = 0L
+        val result = sealEngine!!.executeDownload(
+            url = item.sourceUrl,
+            processId = downloadId,
+            outputDir = outDir,
+            tempDir = tmpDir,
+            formatSelector = item.engineFormatSelector,
+            mergeOutputFormat = item.engineMergeFormat,
+            extractAudioFormat = item.engineExtractAudio,
+            audioQualityKbps = item.engineAudioKbps,
+            onProgress = { upd ->
+                val now = System.currentTimeMillis()
+                if (now - lastPersist >= 350L) {
+                    val estTotal = if (upd.totalBytesEstimate > 0L) upd.totalBytesEstimate else item.totalBytes
+                    val doneBytes = if (estTotal > 0L) ((upd.percent / 100f) * estTotal).toLong() else (upd.percent.toLong() * 1024L)
+                    scope.launch {
+                        downloadDao.updateProgress(
+                            id = downloadId,
+                            downloaded = doneBytes,
+                            total = if (estTotal > 0L) estTotal else 100L * 1024L,
+                            speed = upd.speedBytesPerSec,
+                            supportsResume = false,
+                            eTag = null,
+                            updatedAt = now
+                        )
+                    }
+                    notificationHelper.showProgress(
+                        downloadId = downloadId,
+                        title = item.title,
+                        downloadedBytes = doneBytes,
+                        totalBytes = if (estTotal > 0L) estTotal else 100L * 1024L,
+                        speedBytesPerSec = upd.speedBytesPerSec,
+                        enabled = settings.notificationsEnabled
+                    )
+                    lastPersist = now
+                }
+            }
+        )
+
+        result.fold(
+            onSuccess = { producedFile ->
+                try {
+                    val ext = producedFile.extension.lowercase().ifBlank { item.extension }
+                    val mime = com.vylo.core.UrlParser.extensionToMimeType(ext)
+                    val category = when {
+                        mime.startsWith("audio/") -> MediaCategory.MUSIC
+                        mime.startsWith("image/") -> MediaCategory.IMAGES
+                        else -> MediaCategory.VIDEOS
+                    }
+                    val finalName = TextTools.sanitizeFilename(producedFile.nameWithoutExtension, ext)
+                    val savedUri = storageManager.saveFileToMediaStore(
+                        sourceFile = producedFile,
+                        displayName = finalName,
+                        mimeType = mime,
+                        category = category,
+                        rootLabel = settings.downloadDirectoryLabel
+                    )
+                    val finalSize = producedFile.length()
+                    downloadDao.markCompleted(downloadId, savedUri.toString(), finalSize)
+                    notificationHelper.showCompleted(downloadId, item.title, finalSize, settings.notificationsEnabled)
+                } catch (e: Exception) {
+                    fail(item, e.localizedMessage ?: "Failed to save output to MediaStore.", settings.notificationsEnabled)
+                } finally {
+                    runCatching { outDir.parentFile?.deleteRecursively() }
+                }
+            },
+            onFailure = { th ->
+                runCatching { outDir.parentFile?.deleteRecursively() }
+                val msg = th.localizedMessage ?: "Engine download failed."
+                if (msg.contains("cancelled", ignoreCase = true) || msg.contains("interrupted", ignoreCase = true)) {
+                    downloadDao.updateStatus(downloadId, DownloadStatus.CANCELLED.name, errorMessage = "Cancelled")
+                    notificationHelper.cancel(downloadId)
+                } else {
+                    fail(item, msg.take(220), settings.notificationsEnabled)
+                }
+            }
+        )
     }
 
     private suspend fun fail(item: DownloadEntity, reason: String, notify: Boolean) {

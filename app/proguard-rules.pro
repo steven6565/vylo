@@ -18,3 +18,9 @@
 # jump3r MP3 encoder
 -keep class de.sciss.jump3r.** { *; }
 -dontwarn de.sciss.jump3r.**
+
+# youtubedl-android & FFmpeg (Seal engine)
+-keep class com.yausername.youtubedl_android.** { *; }
+-keep class com.yausername.ffmpeg.** { *; }
+-keep class com.yausername.common.** { *; }
+-dontwarn com.fasterxml.jackson.**

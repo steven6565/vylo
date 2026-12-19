@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.4.0] — 2026-12-19
+### Added
+- **Actual Seal Media Engine Integration (`SealEngine.kt`):**
+  - Integrated **`io.github.junkfood02.youtubedl-android:library:0.18.1`** (embedded Python + `yt-dlp`) and **`io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1`** (native ARM64 FFmpeg) directly from Maven Central.
+  - Enabled `packaging.jniLibs.useLegacyPackaging = true`, `android:extractNativeLibs="true"`, and `abiFilters("arm64-v8a")` for reliable binary extraction on Android 8–15 and compact APK size.
+  - Pre-initializes `YoutubeDL.init()` + `FFmpeg.init()` asynchronously on app launch inside `VyloApplication.kt`.
+  - Routes YouTube & Instagram link analysis through `SealEngine.fetchMetadata()` (`--dump-single-json`) to populate real video (MP4/WebM, 144p–4K), audio (MP3/M4A/AAC), thumbnail, and Instagram carousel formats without requiring API keys, tokens, or a backend server.
+  - Routes engine downloads through `YoutubeDL.execute()` with FFmpeg video+audio merging, `-x --audio-format` audio extraction, live progress/speed/ETA parsing, `destroyProcessById()` cancellation, and atomic MediaStore saving.
+- **Zero-Data-Loss Room Migration (`MIGRATION_1_2`):** Preserves all existing download history from v1.0.0–v1.3.0.
+- **GPL-3.0 Compliance:** Added `LICENSE` and complete third-party attributions for Seal, youtubedl-android, yt-dlp, FFmpeg, jump3r, and AndroidX/Media3.
+- Added `SealEngineParserTest` verifying real yt-dlp progress/size/speed line parsing.
+
+### Preserved
+- Exact package name (`com.vylo.downloader`), original signing certificate compatibility, VYLO branding, liquid-glass UI, themes, bubbles, 3-tab preview sheet, and animations.
+
 ## [1.3.0] — 2026-12-19
 ### Added
 - **Native Media Engine (`engine/NativeMediaEngine.kt`):** ARM64-native codec enumeration, track/resolution/bitrate inspection, real video+audio MP4 muxing via `MediaExtractor`/`MediaMuxer`, and AndroidX Media3 `Transformer 1.4.0`.

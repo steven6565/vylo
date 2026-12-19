@@ -89,7 +89,11 @@ data class MediaFormatOption(
     val height: Int? = null,
     val bitrateKbps: Int? = null,
     val fileSizeBytes: Long? = null,
-    val qualityTag: String? = null
+    val qualityTag: String? = null,
+    val formatSelector: String? = null,
+    val isEngineTask: Boolean = false,
+    val mergeOutputFormat: String? = null,
+    val extractAudioFormat: String? = null
 )
 
 data class CarouselItem(

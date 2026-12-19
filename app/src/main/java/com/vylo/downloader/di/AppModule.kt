@@ -9,6 +9,7 @@ import com.vylo.downloader.download.DownloadEngine
 import com.vylo.downloader.download.DownloadNotificationHelper
 import com.vylo.downloader.engine.EngineVersionManager
 import com.vylo.downloader.engine.NativeMediaEngine
+import com.vylo.downloader.engine.SealEngine
 import com.vylo.downloader.parser.LinkAnalyzer
 import com.vylo.downloader.player.MediaPlayerController
 import com.vylo.downloader.provider.authorized.AuthorizedBackendClient
@@ -45,6 +46,7 @@ val appModule = module {
 
     single {
         Room.databaseBuilder(androidContext(), VyloDatabase::class.java, "vylo.db")
+            .addMigrations(VyloDatabase.MIGRATION_1_2)
             .fallbackToDestructiveMigration()
             .build()
     }
@@ -55,17 +57,18 @@ val appModule = module {
     single { StorageManager(androidContext()) }
     single { DownloadNotificationHelper(androidContext()) }
 
+    single { SealEngine(androidContext()) }
     single { AuthorizedBackendClient(get(), get()) }
     single { AuthorizedMediaProvider(get()) }
     single { InstagramProvider(get(), get(), get()) }
     single { YouTubeMetadataProvider(get(), get(), get()) }
-    single { LinkAnalyzer(get(), get(), get()) }
+    single { LinkAnalyzer(get(), get(), get(), get()) }
 
     single { MediaConverter(androidContext(), get(), get()) }
     single { NativeMediaEngine(androidContext()) }
-    single { DownloadEngine(androidContext(), get(), get(), get(), get(), get(), get()) }
+    single { DownloadEngine(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
     single { UpdateManager(get()) }
-    single { EngineVersionManager(get(), get()) }
+    single { EngineVersionManager(get(), get(), get()) }
     single { MediaPlayerController(androidContext()) }
 
     viewModel {

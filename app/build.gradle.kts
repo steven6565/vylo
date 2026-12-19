@@ -12,8 +12,13 @@ android {
         applicationId = "com.vylo.downloader"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
+
+        // Target ARM64 (modern Android phones) to keep APK compact with embedded Python/yt-dlp/FFmpeg
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -74,6 +79,10 @@ android {
             excludes += "META-INF/DEPENDENCIES"
             excludes += "META-INF/LICENSE*"
             excludes += "META-INF/NOTICE*"
+        }
+        // Required for youtubedl-android to extract Python, yt-dlp & FFmpeg binaries on Android 10–15
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
 
@@ -151,6 +160,10 @@ dependencies {
 
     // Pure-Java LGPL v2.1+ LAME MP3 Encoder (353 KB, zero native .so bloat)
     implementation("de.sciss:jump3r:1.0.5")
+
+    // Seal-architecture native media engine: youtubedl-android + FFmpeg (GPL-3.0)
+    implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
+    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
 
     // Testing
     testImplementation("junit:junit:4.13.2")

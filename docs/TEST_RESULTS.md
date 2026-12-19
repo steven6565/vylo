@@ -1,24 +1,27 @@
-# Test & Verification Results — VYLO v1.3.0
+# Test & Verification Results — VYLO v1.4.0 (Seal Engine Integration)
 
 **Date:** 2026-12-19  
-**Artifact:** `output/VYLO-v1.3.0.apk` (`24,473,713 bytes`, debug-signed with APK Signature Scheme v2)  
-**SHA-256:** `20ecbf6af1f3746cc221af0f9ce88172cfd64532db78f10c848593ff8de5db5e`  
-**Package:** `com.vylo.downloader` · `versionName=1.3.0` · `versionCode=4`  
-**Signing Cert SHA-256 (matches v1.0.0–v1.2.0):** `b4db4d125d18a0b80c3f4a9e032798eb6cfb524afbec02272d394a611b3ddd30`
+**Artifact:** `output/VYLO-v1.4.0.apk` (`78,880,603 bytes`, ARM64-v8a debug-signed APK, V2 scheme)  
+**SHA-256:** `34d607b668619f763dbcb66b7421ce4a5e62ba2605a4525430f40974e289ef9d`  
+**Package:** `com.vylo.downloader` · `versionName=1.4.0` · `versionCode=5`  
+**Signing Cert SHA-256 (matches v1.0.0–v1.3.0):** `b4db4d125d18a0b80c3f4a9e032798eb6cfb524afbec02272d394a611b3ddd30`
 
-## Automated Tests (27/27 Passed)
+## Embedded Native Engine Verification (inside APK)
+- `res/raw/ytdlp` (`3,170,726 bytes`) — verified present
+- `lib/arm64-v8a/libpython.so` + `libpython.zip.so` (`14,305,904 bytes`) — verified present
+- `lib/arm64-v8a/libffmpeg.so` + `libffmpeg.zip.so` (`35,624,931 bytes`) — verified present
+- `lib/arm64-v8a/libffprobe.so` (`233,664 bytes`) — verified present
+- `lib/arm64-v8a/libqjs.so` (`916,104 bytes`) — verified present
+- Binary `AndroidManifest.xml`: `android:extractNativeLibs=true`, `android:usesCleartextTraffic=false`
+
+## Automated Tests (22/22 Android + Core + 8/8 Backend = 30/30 Passed)
 - `:core:test` (`CoreLogicTest`): **9/9 passed**
-- `:core:test` (`MediaIntegrityTest`): **3/3 passed** (MP4 `ftyp`, WebM `EBML`, PNG, JPEG, MP3 sync, mismatch/empty rejection, SHA-256)
+- `:core:test` (`MediaIntegrityTest`): **3/3 passed**
 - `:app:testDebugUnitTest` (`LinkAnalyzerTest`): **6/6 passed**
-- `:app:testDebugUnitTest` (`NativeMp3EncoderTest`): **1/1 passed** — **Real media output produced:** `25,077 bytes`, 1s 440Hz stereo @192kbps, verified `mp3` header, SHA-256 `ba1181b4ad7929bc27c6952b3174cc43bce6399cbe05c302a615400355bc0731`
-- `backend/test_backend.py`: **8/8 passed** (TTL cache, sliding rate limiter, format validation, SSRF guard, parsers, Unicode hashtags)
+- `:app:testDebugUnitTest` (`SealEngineParserTest`): **3/3 passed**
+- `:app:testDebugUnitTest` (`NativeMp3EncoderTest`): **1/1 passed** — **Real MP3 output:** `25,077 bytes`, 1s 440Hz stereo @192kbps, SHA-256 `ba1181b4ad7929bc27c6952b3174cc43bce6399cbe05c302a615400355bc0731`
+- `backend/test_backend.py`: **8/8 passed**
 
-## Live Media Checks
-- Live YouTube official thumbnail download (`hqdefault.jpg`): `16 KB`, JPEG magic `FF D8 FF` verified.
-- Meta Graph `v25.0` tokenless `instagram_oembed`: Confirmed active endpoint.
-- Gradle build (`assembleDebug :core:test :app:testDebugUnitTest` with native Termux `aapt2`): **BUILD SUCCESSFUL** (0 errors, 0 Kotlin warnings).
-
-## Honest Limitations & External Notes
-- No ADB/emulator is attached inside this Termux container, so interactive on-device UI gestures (in-place upgrade install, Media3 ExoPlayer playback screen, Share Sheet, notifications) should be smoke-tested after tapping `/sdcard/Download/VYLO-v1.3.0.apk`.
-- `com.arthenica:ffmpeg-kit` is retired (`404` on Maven Central); VYLO uses maintained Google **Media3 Transformer 1.4.0** + native Android `MediaExtractor`/`MediaMuxer`/`MediaCodec` + pure-Java LGPL **`de.sciss:jump3r:1.0.5`**.
-- `yt-dlp`, `youtubedl-android`, and `NewPipeExtractor` are intentionally excluded to respect platform access protections and avoid +60–100 MB APK bloat.
+## Honest On-Device Runtime Testing Note
+- No ADB or Android emulator session is attached inside this Termux container, so interactive runtime extraction of `YoutubeDL.init()`/`FFmpeg.init()` logcat lines and live in-app MP4/MP3 download+playback must be executed directly on your Android phone after installing `/sdcard/Download/VYLO-v1.4.0.apk`.
+- Check live engine init status anytime under **Settings → About VYLO** (`Engine: VYLO Seal Engine`).

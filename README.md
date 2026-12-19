@@ -1,4 +1,4 @@
-# VYLO — Premium Android Media Downloader v1.3.0
+# VYLO — Premium Android Media Downloader v1.4.0
 
 <p align="center">
   <img src="assets/logo/vylo-icon-256.png" width="128" height="128" alt="VYLO Logo" />
@@ -13,7 +13,7 @@
 
 ## Identity
 - **App Name:** VYLO – Media Downloader
-- **Version:** `1.3.0` (`versionCode 4`)
+- **Version:** `1.4.0` (`versionCode 5`) · **License:** GPL-3.0 (see [`LICENSE`](LICENSE))
 - **Package Name:** `com.vylo.downloader`
 - **Developer:** Suhail Butt
 - **Platform:** Android 8.0+ (`minSdk 26`, `targetSdk 34`, `compileSdk 34`)
@@ -35,7 +35,7 @@
   - **Media Information Viewer** (resolution, duration, bitrate, tracks, rotation, file size)
   - **Unicode Hashtag Extractor** (Latin, Arabic/Urdu, Hindi, CJK, Cyrillic, emojis — tap individual or copy all)
   - **Caption Copier**, **Thumbnail Saver**, **IG Cover Saver**, **YouTube Description Copier**
-- **Current Tokenless Instagram oEmbed (`v25.0`):** Supports public Instagram Posts, Reels, and Videos via Meta's official tokenless oEmbed endpoint directly and via the FastAPI backend.
+- **Actual Seal Engine (`youtubedl-android` + FFmpeg `0.18.1`):** Embedded native ARM64 `yt-dlp` + `FFmpeg` engine with real format/resolution detection, video+audio merging, automatic MP3/M4A/AAC conversion, progress/ETA reporting, process cancellation, and upstream `updateYoutubeDL()` maintenance.
 - **Lightweight FastAPI Backend (Render Free Plan):** Ready-to-deploy [`backend/`](backend/README.md) with [`render.yaml`](render.yaml), YouTube Data API v3 metadata (via secure env vars), SSRF-protected direct media probing, and automatic health/provider availability diagnostics.
 - **Optional GitHub Releases Updater:** Strict semantic version verification pointing to `steven6565/vylo`.
 
