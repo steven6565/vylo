@@ -1,4 +1,4 @@
-# VYLO — Premium Android Media Downloader v1.1.0
+# VYLO — Premium Android Media Downloader v1.2.0
 
 <p align="center">
   <img src="assets/logo/vylo-icon-256.png" width="128" height="128" alt="VYLO Logo" />
@@ -13,7 +13,7 @@
 
 ## Identity
 - **App Name:** VYLO – Media Downloader
-- **Version:** `1.1.0` (`versionCode 2`)
+- **Version:** `1.2.0` (`versionCode 3`)
 - **Package Name:** `com.vylo.downloader`
 - **Developer:** Suhail Butt
 - **Platform:** Android 8.0+ (`minSdk 26`, `targetSdk 34`, `compileSdk 34`)

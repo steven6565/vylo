@@ -12,16 +12,18 @@ android {
         applicationId = "com.vylo.downloader"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
         }
 
-        // Configurable GitHub repository for optional update checks (no secrets embedded)
+        // Permanently configured GitHub Releases repo & optional remote backend URL (zero secrets embedded)
         buildConfigField("String", "GITHUB_UPDATE_REPO", "\"steven6565/vylo\"")
+        val remoteBackend = (project.findProperty("vyloBackendUrl") as? String).orEmpty().trim()
+        buildConfigField("String", "DEFAULT_BACKEND_URL", "\"$remoteBackend\"")
         buildConfigField("String", "APP_DEVELOPER", "\"Suhail Butt\"")
         buildConfigField("String", "APP_TAGLINE", "\"Paste. Download. Enjoy.\"")
     }

@@ -1,7 +1,11 @@
-"""Unit tests for VYLO FastAPI Backend v1.1.0 (zero network required for core checks)."""
+"""Unit tests for VYLO FastAPI Backend v1.2.0 (zero network required for core checks)."""
 
+import time
 import unittest
 from main import (
+    FormatOption,
+    SlidingRateLimiter,
+    TTLCache,
     extract_extension,
     extract_hashtags,
     extract_mentions,
@@ -9,6 +13,7 @@ from main import (
     parse_instagram,
     parse_iso_duration,
     parse_youtube,
+    validate_format_option,
 )
 
 
@@ -48,6 +53,35 @@ class BackendLogicTest(unittest.TestCase):
         self.assertIsNone(parse_iso_duration("invalid"))
         self.assertEqual(extract_extension("/videos/clip.mp4"), "mp4")
         self.assertIsNone(extract_extension("/page"))
+
+    def test_ttl_cache_eviction_and_expiry(self):
+        cache = TTLCache(max_entries=2, ttl_seconds=1)
+        cache.set("a", 1)
+        cache.set("b", 2)
+        cache.set("c", 3)
+        self.assertIsNone(cache.get("a"))  # evicted
+        self.assertEqual(cache.get("b"), 2)
+        time.sleep(1.05)
+        self.assertIsNone(cache.get("b"))  # expired
+
+    def test_rate_limiter_enforces_window(self):
+        limiter = SlidingRateLimiter(limit_per_minute=2)
+        self.assertTrue(limiter.allow("1.2.3.4", now=100.0))
+        self.assertTrue(limiter.allow("1.2.3.4", now=110.0))
+        self.assertFalse(limiter.allow("1.2.3.4", now=120.0))
+        self.assertTrue(limiter.allow("1.2.3.4", now=161.0))
+
+    def test_format_validation(self):
+        good = FormatOption(
+            id="mp4_720", label="720p", extension="mp4",
+            mimeType="video/mp4", category="VIDEO", url="https://cdn.example.com/v.mp4"
+        )
+        bad_http = FormatOption(
+            id="mp4_http", label="720p", extension="mp4",
+            mimeType="video/mp4", category="VIDEO", url="http://cdn.example.com/v.mp4"
+        )
+        self.assertTrue(validate_format_option(good))
+        self.assertFalse(validate_format_option(bad_http))
 
 
 if __name__ == "__main__":

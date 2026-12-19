@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -31,7 +32,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.vylo.core.TextTools
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.vylo.downloader.theme.LocalVyloColors
@@ -41,6 +45,8 @@ import com.vylo.downloader.ui.MainViewModel
 import com.vylo.downloader.ui.components.AnimatedMeshBackground
 import com.vylo.downloader.ui.components.FloatingBottomNavBar
 import com.vylo.downloader.ui.components.VyloTab
+import com.vylo.downloader.update.ApkDownloadState
+import com.vylo.downloader.update.UpdateCheckResult
 import com.vylo.downloader.ui.downloads.DownloadsScreen
 import com.vylo.downloader.ui.home.HomeScreen
 import com.vylo.downloader.ui.library.LibraryScreen
@@ -122,10 +128,12 @@ private fun VyloAppRoot(viewModel: MainViewModel) {
     val checkingUpdate by viewModel.checkingUpdate.collectAsState()
     val updateResult by viewModel.updateResult.collectAsState()
     val backendStatus by viewModel.backendStatus.collectAsState()
+    val apkDownloadState by viewModel.apkDownloadState.collectAsState()
 
     var showSplash by rememberSaveable { mutableStateOf(true) }
     var selectedTab by rememberSaveable { mutableStateOf(VyloTab.HOME) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
 
     LaunchedEffect(Unit) {
         viewModel.toast.collect { msg ->
@@ -207,6 +215,8 @@ private fun VyloAppRoot(viewModel: MainViewModel) {
                         cacheSizeBytes = cacheSizeBytes,
                         checkingUpdate = checkingUpdate,
                         updateResult = updateResult,
+                        apkDownloadState = apkDownloadState,
+                        backendStatus = backendStatus,
                         onPalette = viewModel::setThemePalette,
                         onThemeMode = viewModel::setThemeMode,
                         onBubbles = viewModel::setBubblesEnabled,
@@ -220,15 +230,11 @@ private fun VyloAppRoot(viewModel: MainViewModel) {
                         onConcurrent = viewModel::setConcurrentDownloads,
                         onWifiOnly = viewModel::setWifiOnly,
                         onNotifications = viewModel::setNotificationsEnabled,
-                        onGithubRepo = viewModel::setGithubRepo,
-                        onYoutubeKey = viewModel::setYoutubeApiKey,
-                        onInstagramToken = viewModel::setInstagramToken,
-                        onBackendUrl = viewModel::setAuthorizedBackendUrl,
-                        backendStatus = backendStatus,
-                        onTestBackend = { viewModel.testBackendConnection() },
                         onClearCache = viewModel::clearCache,
                         onClearHistory = viewModel::clearHistory,
                         onCheckUpdates = viewModel::checkForUpdates,
+                        onDownloadUpdate = { ctx, info -> viewModel.downloadUpdateApk(ctx, info) },
+                        onInstallUpdate = { ctx, file -> viewModel.installDownloadedUpdate(ctx, file) },
                         onDismissUpdate = viewModel::dismissUpdateDialog
                     )
                 }
@@ -243,7 +249,7 @@ private fun VyloAppRoot(viewModel: MainViewModel) {
             modifier = Modifier.align(Alignment.BottomCenter)
         )
 
-        // Media Preview & Download Sheet
+        // Media Preview & Download Sheet (3 animated tabs: VIDEO | AUDIO | THUMBNAIL)
         homeState.previewMetadata?.let { meta ->
             MediaPreviewSheet(
                 metadata = meta,
@@ -252,6 +258,10 @@ private fun VyloAppRoot(viewModel: MainViewModel) {
                     viewModel.downloadFormat(meta, fmt)
                     viewModel.dismissPreviewSheet()
                     selectedTab = VyloTab.DOWNLOADS
+                },
+                onConvertImportedMedia = { uri, fmt, q, name ->
+                    viewModel.convertLocalMedia(uri, fmt, q, name)
+                    selectedTab = VyloTab.TOOLS
                 },
                 onToast = viewModel::emitToast
             )
@@ -273,6 +283,46 @@ private fun VyloAppRoot(viewModel: MainViewModel) {
                     TextButton(onClick = viewModel::dismissDuplicateDialog) {
                         Text("Cancel", color = colors.onSurfaceMuted)
                     }
+                }
+            )
+        }
+
+        // Global automatic update prompt (shows on any tab when a verified newer release exists)
+        val availUpdate = updateResult as? UpdateCheckResult.UpdateAvailable
+        if (availUpdate != null && selectedTab != VyloTab.SETTINGS) {
+            AlertDialog(
+                onDismissRequest = viewModel::dismissUpdateDialog,
+                containerColor = colors.surface,
+                title = { Text("Update Available: v${availUpdate.version}", color = colors.onBackground) },
+                text = {
+                    androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                        Text(availUpdate.releaseNotes, color = colors.onSurfaceMuted)
+                        when (val ds = apkDownloadState) {
+                            is ApkDownloadState.Downloading -> {
+                                LinearProgressIndicator(progress = { ds.progress }, color = colors.primary)
+                                Text("${(ds.progress * 100).toInt()}% · ${TextTools.formatBytes(ds.downloadedBytes)}", color = colors.tertiary)
+                            }
+                            is ApkDownloadState.ReadyToInstall -> Text("Verified & ready to install.", color = colors.success)
+                            is ApkDownloadState.Failed -> Text(ds.message, color = colors.error)
+                            ApkDownloadState.Idle -> Unit
+                        }
+                    }
+                },
+                confirmButton = {
+                    when (val ds = apkDownloadState) {
+                        is ApkDownloadState.ReadyToInstall -> TextButton(onClick = { viewModel.installDownloadedUpdate(context, ds.apkFile) }) {
+                            Text("Install Now", color = colors.success, fontWeight = FontWeight.Bold)
+                        }
+                        is ApkDownloadState.Downloading -> Unit
+                        else -> if (availUpdate.apkDownloadUrl != null) {
+                            TextButton(onClick = { viewModel.downloadUpdateApk(context, availUpdate) }) {
+                                Text("Update Now", color = colors.primary, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = viewModel::dismissUpdateDialog) { Text("Later", color = colors.onSurfaceMuted) }
                 }
             )
         }

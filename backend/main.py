@@ -1,41 +1,49 @@
 """
-VYLO Backend API v1.1.0
+VYLO Smart Media Backend v1.2.0
 Lightweight, stateless FastAPI backend designed for Render's free hosting plan.
 
 Features:
-- Current tokenless Instagram oEmbed API (Meta Graph v25.0), with optional token fallback
-- YouTube Data API v3 metadata (via secure YOUTUBE_API_KEY env var) + oEmbed fallback
+- Current tokenless Meta Graph v25.0 Instagram oEmbed API (+ optional token override)
+- YouTube Data API v3 metadata (secure server-side YOUTUBE_API_KEY env var) + oEmbed fallback
 - Probed available YouTube thumbnails (maxres -> default)
-- Safe, SSRF-protected direct authorized HTTPS media probing
-- Optional authorized user-owned media registry via AUTHORIZED_MEDIA_JSON
-- Unicode/multilingual hashtag extraction helper
-- Provider availability & health diagnostics
+- SSRF-protected direct authorized HTTPS media probing & format validation
+- Bounded in-memory TTL response cache (zero Redis needed, Render free-tier friendly)
+- Per-IP sliding-window rate limiter
+- Automatic transient retry with exponential backoff
+- Remote non-secret capability config (/api/v1/config)
+- Provider health monitoring (/health, /api/v1/health, /api/v1/providers)
 """
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
 import os
 import re
 import socket
 import time
+from collections import OrderedDict, deque
 from typing import Any, Optional
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, urlparse
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 STARTED_AT = time.time()
 
 YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY", "").strip()
 INSTAGRAM_ACCESS_TOKEN = os.getenv("INSTAGRAM_ACCESS_TOKEN", "").strip()
 META_GRAPH_VERSION = os.getenv("META_GRAPH_VERSION", "v25.0").strip() or "v25.0"
 REQUEST_TIMEOUT = float(os.getenv("REQUEST_TIMEOUT_SECONDS", "12") or "12")
+CACHE_TTL_SECONDS = int(os.getenv("CACHE_TTL_SECONDS", "300") or "300")
+CACHE_MAX_ENTRIES = int(os.getenv("CACHE_MAX_ENTRIES", "128") or "128")
+RATE_LIMIT_PER_MINUTE = int(os.getenv("RATE_LIMIT_PER_MINUTE", "60") or "60")
+MAX_RETRIES = int(os.getenv("MAX_RETRIES", "2") or "2")
 ALLOWED_ORIGINS = [
     o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",") if o.strip()
 ]
@@ -92,6 +100,64 @@ EXT_MIME_MAP = {
     "gif": "image/gif",
 }
 MIME_EXT_MAP = {v: k for k, v in EXT_MIME_MAP.items()}
+ALLOWED_CATEGORIES = {"VIDEO", "AUDIO", "COVER", "THUMBNAIL", "PHOTO"}
+
+
+class TTLCache:
+    """Lightweight bounded LRU + TTL cache suitable for Render's 512 MB free tier."""
+
+    def __init__(self, max_entries: int = 128, ttl_seconds: int = 300) -> None:
+        self.max_entries = max(1, max_entries)
+        self.ttl_seconds = max(1, ttl_seconds)
+        self._store: OrderedDict[str, tuple[float, Any]] = OrderedDict()
+
+    def get(self, key: str) -> Any | None:
+        entry = self._store.get(key)
+        if entry is None:
+            return None
+        expires_at, value = entry
+        if time.time() >= expires_at:
+            self._store.pop(key, None)
+            return None
+        self._store.move_to_end(key)
+        return value
+
+    def set(self, key: str, value: Any) -> None:
+        if key in self._store:
+            self._store.move_to_end(key)
+        self._store[key] = (time.time() + self.ttl_seconds, value)
+        while len(self._store) > self.max_entries:
+            self._store.popitem(last=False)
+
+    def size(self) -> int:
+        now = time.time()
+        expired = [k for k, (exp, _) in self._store.items() if now >= exp]
+        for k in expired:
+            self._store.pop(k, None)
+        return len(self._store)
+
+
+class SlidingRateLimiter:
+    """Simple per-IP sliding-window rate limiter."""
+
+    def __init__(self, limit_per_minute: int = 60) -> None:
+        self.limit = max(1, limit_per_minute)
+        self._buckets: dict[str, deque[float]] = {}
+
+    def allow(self, client_key: str, now: Optional[float] = None) -> bool:
+        ts = time.time() if now is None else now
+        cutoff = ts - 60.0
+        bucket = self._buckets.setdefault(client_key, deque())
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        if len(bucket) >= self.limit:
+            return False
+        bucket.append(ts)
+        return True
+
+
+response_cache = TTLCache(max_entries=CACHE_MAX_ENTRIES, ttl_seconds=CACHE_TTL_SECONDS)
+rate_limiter = SlidingRateLimiter(limit_per_minute=RATE_LIMIT_PER_MINUTE)
 
 
 class FormatOption(BaseModel):
@@ -125,16 +191,17 @@ class ResolveResponse(BaseModel):
     carouselItems: list[dict[str, Any]] = Field(default_factory=list)
     notice: Optional[str] = None
     providerMode: Optional[str] = None
+    cached: bool = False
     backendVersion: str = APP_VERSION
 
 
 app = FastAPI(
-    title="VYLO Media Backend",
+    title="VYLO Smart Media Backend",
     version=APP_VERSION,
     description=(
-        "Lightweight policy-compliant backend for VYLO Android Media Downloader "
-        "supporting tokenless Instagram oEmbed, YouTube Data API v3 metadata, "
-        "and authorized direct HTTPS media probing."
+        "Policy-compliant FastAPI backend for VYLO Android Media Downloader v1.2.0 "
+        "with caching, rate limiting, retries, SSRF protection, tokenless Instagram "
+        "oEmbed v25.0, and YouTube Data API v3 metadata."
     ),
 )
 
@@ -187,6 +254,16 @@ def extract_extension(path: str) -> Optional[str]:
     return None
 
 
+def validate_format_option(fmt: FormatOption) -> bool:
+    if not fmt.url.startswith("https://"):
+        return False
+    if fmt.category.upper() not in ALLOWED_CATEGORIES:
+        return False
+    if fmt.extension.lower() not in EXT_MIME_MAP:
+        return False
+    return True
+
+
 def is_safe_public_https_url(url: str) -> bool:
     """Strict HTTPS + SSRF guard rejecting private, loopback, and link-local hosts."""
     try:
@@ -205,7 +282,6 @@ def is_safe_public_https_url(url: str) -> bool:
         if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
             return False
     except ValueError:
-        # Domain name — verify DNS doesn't resolve to a private address
         try:
             infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
             for info in infos:
@@ -214,7 +290,6 @@ def is_safe_public_https_url(url: str) -> bool:
                 if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
                     return False
         except Exception:
-            # If DNS fails here, caller HTTP request will return a clean network error
             return True
     return True
 
@@ -283,22 +358,47 @@ def registry_formats_for(key: str) -> list[FormatOption]:
         ext = extract_extension(urlparse(url).path) or "mp4"
         mime = EXT_MIME_MAP.get(ext, "application/octet-stream")
         cat = "AUDIO" if mime.startswith("audio/") else ("PHOTO" if mime.startswith("image/") else "VIDEO")
-        out.append(
-            FormatOption(
-                id=fmt_id,
-                label=fmt_id.replace("_", " ").upper(),
-                extension=ext,
-                mimeType=mime,
-                category=cat,
-                url=url,
-            )
+        opt = FormatOption(
+            id=fmt_id,
+            label=fmt_id.replace("_", " ").upper(),
+            extension=ext,
+            mimeType=mime,
+            category=cat,
+            url=url,
         )
+        if validate_format_option(opt):
+            out.append(opt)
     return out
+
+
+async def fetch_with_retry(
+    client: httpx.AsyncClient,
+    method: str,
+    url: str,
+    params: Optional[dict[str, str]] = None,
+    headers: Optional[dict[str, str]] = None,
+    retries: int = MAX_RETRIES,
+) -> httpx.Response:
+    """Automatic retry with short exponential backoff on transient upstream failures."""
+    last_exc: Optional[Exception] = None
+    for attempt in range(retries + 1):
+        try:
+            resp = await client.request(method, url, params=params, headers=headers, follow_redirects=True)
+            if resp.status_code in (429, 502, 503, 504) and attempt < retries:
+                await asyncio.sleep(0.35 * (2 ** attempt))
+                continue
+            return resp
+        except httpx.HTTPError as exc:
+            last_exc = exc
+            if attempt < retries:
+                await asyncio.sleep(0.35 * (2 ** attempt))
+                continue
+    raise last_exc or httpx.HTTPError("Request failed")
 
 
 async def probe_url_head(client: httpx.AsyncClient, url: str) -> tuple[bool, Optional[int], Optional[str], Optional[str]]:
     try:
-        resp = await client.head(url, follow_redirects=True)
+        resp = await fetch_with_retry(client, "HEAD", url, retries=1)
         if resp.status_code >= 400:
             return False, None, None, None
         raw_len = resp.headers.get("content-length")
@@ -335,7 +435,6 @@ async def resolve_instagram(client: httpx.AsyncClient, url: str) -> ResolveRespo
         else (f"https://www.instagram.com/tv/{code}/" if kind == "VIDEO" else f"https://www.instagram.com/p/{code}/")
     )
 
-    # Current Meta Graph v25.0 supports tokenless instagram_oembed for single public posts/Reels/videos!
     endpoint = f"https://graph.facebook.com/{META_GRAPH_VERSION}/instagram_oembed"
     params: dict[str, str] = {"url": canonical}
     mode = "tokenless_oembed"
@@ -344,7 +443,7 @@ async def resolve_instagram(client: httpx.AsyncClient, url: str) -> ResolveRespo
         mode = "token_oembed"
 
     try:
-        resp = await client.get(endpoint, params=params, headers={"Accept": "application/json"})
+        resp = await fetch_with_retry(client, "GET", endpoint, params=params, headers={"Accept": "application/json"})
     except httpx.TimeoutException:
         return error_response(504, "UPSTREAM_TIMEOUT", "Instagram oEmbed timed out. Please retry.", "instagram")
     except httpx.HTTPError as exc:
@@ -364,7 +463,7 @@ async def resolve_instagram(client: httpx.AsyncClient, url: str) -> ResolveRespo
             formats.append(
                 FormatOption(
                     id="ig_cover",
-                    label="Reel Cover Photo" if kind == "REEL" else "Media Thumbnail",
+                    label="Reel Cover" if kind == "REEL" else "Original Cover",
                     extension="jpg",
                     mimeType="image/jpeg",
                     category="COVER" if kind == "REEL" else "THUMBNAIL",
@@ -390,16 +489,14 @@ async def resolve_instagram(client: httpx.AsyncClient, url: str) -> ResolveRespo
             thumbnailUrl=thumb,
             coverUrl=thumb,
             officialPlaybackUrl=canonical,
-            formats=formats,
+            formats=[f for f in formats if validate_format_option(f)],
             notice=(
-                f"Fetched via Meta's official {META_GRAPH_VERSION} "
-                f"{'tokenless' if mode == 'tokenless_oembed' else 'authenticated'} Instagram oEmbed API. "
-                "Direct video downloads are only provided when an authorized media source is configured."
+                f"Public info via Meta {META_GRAPH_VERSION} "
+                f"{'tokenless' if mode == 'tokenless_oembed' else 'official'} oEmbed."
             ),
             providerMode=mode,
         )
 
-    # Parse Meta Graph error cleanly
     err_body: dict[str, Any] = {}
     try:
         err_body = resp.json().get("error", {})
@@ -413,7 +510,7 @@ async def resolve_instagram(client: httpx.AsyncClient, url: str) -> ResolveRespo
     if resp.status_code in (401, 403):
         return error_response(403, "AUTH_REQUIRED", err_msg, "instagram")
     if resp.status_code == 429:
-        return error_response(429, "RATE_LIMITED", "Meta API rate limit reached. Please wait and retry.", "instagram")
+        return error_response(429, "RATE_LIMITED", "Meta API rate limit reached. Please retry shortly.", "instagram")
     return error_response(resp.status_code, "INSTAGRAM_API_ERROR", err_msg, "instagram")
 
 
@@ -436,16 +533,13 @@ async def resolve_youtube(client: httpx.AsyncClient, url: str) -> ResolveRespons
     primary_thumb: Optional[str] = None
     mode = "oembed_only"
 
-    # 1. Preferred: YouTube Data API v3 when YOUTUBE_API_KEY env var is configured on Render
     if YOUTUBE_API_KEY:
         try:
-            yt_resp = await client.get(
+            yt_resp = await fetch_with_retry(
+                client,
+                "GET",
                 "https://www.googleapis.com/youtube/v3/videos",
-                params={
-                    "part": "snippet,contentDetails",
-                    "id": video_id,
-                    "key": YOUTUBE_API_KEY,
-                },
+                params={"part": "snippet,contentDetails", "id": video_id, "key": YOUTUBE_API_KEY},
             )
             if yt_resp.status_code == 200:
                 items = yt_resp.json().get("items") or []
@@ -473,15 +567,15 @@ async def resolve_youtube(client: httpx.AsyncClient, url: str) -> ResolveRespons
                         break
                 mode = "youtube_data_api_v3"
             elif yt_resp.status_code == 403:
-                # Quota or invalid key — gracefully fall back to official oEmbed
-                mode = "oembed_fallback_quota"
+                mode = "oembed_fallback_permission"
         except httpx.HTTPError:
             mode = "oembed_fallback_error"
 
-    # 2. Fallback or default: Official YouTube oEmbed (no key required)
     if title is None:
         try:
-            oe = await client.get(
+            oe = await fetch_with_retry(
+                client,
+                "GET",
                 "https://www.youtube.com/oembed",
                 params={"url": canonical, "format": "json"},
                 headers={"Accept": "application/json"},
@@ -502,7 +596,6 @@ async def resolve_youtube(client: httpx.AsyncClient, url: str) -> ResolveRespons
         except httpx.HTTPError as exc:
             return error_response(502, "UPSTREAM_ERROR", f"Unable to reach YouTube: {exc}", "youtube")
 
-    # 3. Probe real available thumbnails so unavailable sizes are never shown
     thumb_candidates = [
         ("yt_maxres", "Max HD (1280×720)", 1280, 720, f"https://i.ytimg.com/vi/{video_id}/maxresdefault.jpg"),
         ("yt_sd", "Standard (640×480)", 640, 480, f"https://i.ytimg.com/vi/{video_id}/sddefault.jpg"),
@@ -528,15 +621,14 @@ async def resolve_youtube(client: httpx.AsyncClient, url: str) -> ResolveRespons
                 )
             )
 
-    # Append any authorized user-owned streams configured in AUTHORIZED_MEDIA_JSON
     formats.extend(registry_formats_for(f"yt:{video_id}"))
-
     effective_thumb = (formats[0].url if formats else None) or primary_thumb or f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
+    has_direct_stream = any(f.category in ("VIDEO", "AUDIO") for f in formats)
     notice = (
-        "Metadata fetched via YouTube Data API v3. "
-        if mode == "youtube_data_api_v3"
-        else "Metadata fetched via YouTube oEmbed (configure YOUTUBE_API_KEY on Render for full descriptions, durations & hashtags). "
-    ) + "Per YouTube API policies, unauthorized stream ripping is disabled."
+        "Authorized video & thumbnail sources ready."
+        if has_direct_stream
+        else "Official metadata & thumbnails ready. Direct stream downloads require an authorized source."
+    )
 
     return ResolveResponse(
         platform="YOUTUBE",
@@ -550,7 +642,7 @@ async def resolve_youtube(client: httpx.AsyncClient, url: str) -> ResolveRespons
         thumbnailUrl=effective_thumb,
         coverUrl=effective_thumb,
         officialPlaybackUrl=canonical,
-        formats=formats,
+        formats=[f for f in formats if validate_format_option(f)],
         notice=notice,
         providerMode=mode,
     )
@@ -584,6 +676,16 @@ async def resolve_direct_media(client: httpx.AsyncClient, url: str) -> ResolveRe
     clean_title = raw_name.rsplit(".", 1)[0].replace("_", " ").replace("-", " ").strip() or f"Authorized {kind.title()}"
     host = urlparse(url).hostname or "source"
 
+    opt = FormatOption(
+        id=f"direct_{ext}",
+        label=f"Original {ext.upper()}",
+        extension=ext,
+        mimeType=effective_mime,
+        category=category,
+        url=url,
+        fileSizeBytes=size,
+    )
+
     return ResolveResponse(
         platform="DIRECT_MEDIA",
         kind=kind,
@@ -593,18 +695,8 @@ async def resolve_direct_media(client: httpx.AsyncClient, url: str) -> ResolveRe
         thumbnailUrl=url if category == "PHOTO" else None,
         coverUrl=url if category == "PHOTO" else None,
         officialPlaybackUrl=url,
-        formats=[
-            FormatOption(
-                id=f"direct_{ext}",
-                label=f"Original {ext.upper()}",
-                extension=ext,
-                mimeType=effective_mime,
-                category=category,
-                url=url,
-                fileSizeBytes=size,
-            )
-        ],
-        notice="Verified authorized direct HTTPS media link ready for download.",
+        formats=[opt] if validate_format_option(opt) else [],
+        notice="Verified authorized direct HTTPS media link ready.",
         providerMode="direct_https_probe",
     )
 
@@ -612,11 +704,12 @@ async def resolve_direct_media(client: httpx.AsyncClient, url: str) -> ResolveRe
 @app.get("/")
 async def root() -> dict[str, Any]:
     return {
-        "service": "VYLO Media Backend",
+        "service": "VYLO Smart Media Backend",
         "version": APP_VERSION,
         "status": "online",
         "docs": "/docs",
         "health": "/health",
+        "config": "/api/v1/config",
         "resolve": "/api/v1/resolve?url=...",
     }
 
@@ -629,6 +722,8 @@ async def health() -> dict[str, Any]:
         "service": "vylo-backend",
         "version": APP_VERSION,
         "uptimeSeconds": int(time.time() - STARTED_AT),
+        "cacheEntries": response_cache.size(),
+        "rateLimitPerMinute": RATE_LIMIT_PER_MINUTE,
         "providers": {
             "instagram": {
                 "available": True,
@@ -654,8 +749,19 @@ async def health() -> dict[str, Any]:
 
 @app.get("/api/v1/providers")
 async def providers() -> dict[str, Any]:
-    h = await health()
-    return h["providers"]
+    return (await health())["providers"]
+
+
+@app.get("/api/v1/config")
+async def remote_config() -> dict[str, Any]:
+    """Public non-secret capability configuration consumed automatically by VYLO."""
+    return {
+        "version": APP_VERSION,
+        "cacheTtlSeconds": CACHE_TTL_SECONDS,
+        "supportsTokenlessInstagram": True,
+        "youtubeMetadataMode": "youtube_data_api_v3" if YOUTUBE_API_KEY else "oembed_only",
+        "authorizedRegistryCount": len(AUTHORIZED_MEDIA_REGISTRY),
+    }
 
 
 @app.get("/api/v1/text/hashtags")
@@ -671,7 +777,11 @@ async def hashtags_endpoint(text: str = Query(..., min_length=1, max_length=1000
 
 
 @app.get("/api/v1/resolve")
-async def resolve(url: str = Query(..., min_length=8, max_length=2048)):
+async def resolve(request: Request, url: str = Query(..., min_length=8, max_length=2048)):
+    client_ip = (request.client.host if request.client else "unknown")
+    if not rate_limiter.allow(client_ip):
+        return error_response(429, "RATE_LIMITED", "Too many requests. Please wait a minute and retry.")
+
     cleaned = url.strip()
     parsed = urlparse(cleaned)
     if parsed.scheme.lower() not in {"https", "http"} or not parsed.hostname:
@@ -681,12 +791,22 @@ async def resolve(url: str = Query(..., min_length=8, max_length=2048)):
     if parsed.scheme.lower() == "http" and (host in YOUTUBE_HOSTS or host in INSTAGRAM_HOSTS):
         cleaned = "https://" + cleaned[len("http://"):]
 
+    cache_key = f"resolve:{cleaned}"
+    cached = response_cache.get(cache_key)
+    if cached is not None:
+        return cached.model_copy(update={"cached": True})
+
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(REQUEST_TIMEOUT),
         headers={"User-Agent": f"VYLO-Backend/{APP_VERSION}"},
     ) as client:
         if host in YOUTUBE_HOSTS:
-            return await resolve_youtube(client, cleaned)
-        if host in INSTAGRAM_HOSTS:
-            return await resolve_instagram(client, cleaned)
-        return await resolve_direct_media(client, cleaned)
+            result = await resolve_youtube(client, cleaned)
+        elif host in INSTAGRAM_HOSTS:
+            result = await resolve_instagram(client, cleaned)
+        else:
+            result = await resolve_direct_media(client, cleaned)
+
+    if isinstance(result, ResolveResponse):
+        response_cache.set(cache_key, result)
+    return result

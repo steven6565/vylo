@@ -1,55 +1,21 @@
-# Test & Verification Results — VYLO v1.0.0
+# Test & Verification Results — VYLO v1.2.0
 
 **Date:** 2026-12-19  
-**Artifact:** `output/VYLO-v1.0.0.apk` (24 MB debug APK, signed with APK Signature Scheme v2)  
-**SHA-256:** `2dca06ddf650ebd6d31681da07fcd3b486f749827258e193388cb37d3fe39bf9`
+**Artifact:** `output/VYLO-v1.2.0.apk` (`24,145,808 bytes`, debug-signed with APK Signature Scheme v2)  
+**SHA-256:** `bcdc70838f3028b0405847aee755258f910d72acec71b6dd2b47ef49698e1b70`  
+**Package:** `com.vylo.downloader` · `versionName=1.2.0` · `versionCode=3`  
+**Signing Cert SHA-256 (matches v1.0.0 & v1.1.0):** `b4db4d125d18a0b80c3f4a9e032798eb6cfb524afbec02272d394a611b3ddd30`
 
-## 1. Gradle Build & Compilation
-- Initial clean build (`clean assembleDebug :core:test :app:testDebugUnitTest :app:lintDebug`): **PASSED**
-- Post-fix incremental rebuild (`assembleDebug :app:lintDebug :core:test :app:testDebugUnitTest`): **PASSED** (0 errors, 0 Kotlin compiler warnings)
-- Environment: Termux Android (aarch64), OpenJDK 17, Gradle 8.9, AGP 8.5.2, Kotlin 1.9.24, Android SDK 34, native aarch64 `aapt2`.
+## Automated Tests (23/23 Passed)
+- `:core:test` (`CoreLogicTest`): **9/9 passed**
+- `:app:testDebugUnitTest` (`LinkAnalyzerTest`): **6/6 passed**
+- `backend/test_backend.py` (with stubbed ASGI/HTTP modules in Termux Python 3.14): **8/8 passed** (including TTL cache eviction/expiry, sliding-window rate limiter, format validation, SSRF protection, YouTube/Instagram URL parsing, Unicode hashtags/mentions, ISO durations)
 
-## 2. Automated Unit Tests (14/14 Passed)
-### `:core` (`CoreLogicTest` — 9/9 passed)
-- `parseYouTubeStandardWatchUrl` — PASSED
-- `parseYouTubeShortAndShortenedUrl` — PASSED
-- `parseInstagramReelAndPostUrls` — PASSED
-- `parseDirectMediaAndUnknownUrls` — PASSED
-- `extractMultilingualUnicodeHashtags` (Latin, Arabic/Urdu, Devanagari, Korean, dedup) — PASSED
-- `sanitizeFilenamesSafely` — PASSED
-- `formatDurationsBytesAndIso` — PASSED
-- `semverUpdateComparatorOnlyAcceptsNewerStable` — PASSED
-- `youtubeThumbnailUrlsAllHttps` — PASSED
+## Gradle Build
+- `clean assembleDebug :core:test :app:testDebugUnitTest` with native Termux `aapt2`: **BUILD SUCCESSFUL** (0 errors, 0 Kotlin warnings)
 
-### `:app` (`LinkAnalyzerTest` — 5/5 passed)
-- `emptyUrlReturnsEmptyError` — PASSED
-- `invalidUrlReturnsInvalidError` — PASSED
-- `unsupportedHostReturnsUnsupportedError` — PASSED
-- `instagramWithoutTokenReturnsPolicyNoticeHonestly` — PASSED
-- `httpDirectMediaRejectedByHttpsPolicy` — PASSED
-
-## 3. APK Verification
-- `apksigner verify output/VYLO-v1.0.0.apk`: **Verified (v2 scheme, 1 signer)**
-- `aapt2 dump badging`:
-  - Package: `com.vylo.downloader`
-  - `versionCode`: `1`, `versionName`: `1.0.0`
-  - `minSdkVersion`: `26` (Android 8.0)
-  - `targetSdkVersion`: `34` (Android 14)
-  - Adaptive launcher background, foreground gradient vector drawables, monochrome icon, `AndroidManifest.xml`, and DEX files verified present inside the APK.
-
-## 4. Android Lint Summary
-- Fixed `WrongConstant` in `MediaConverter.kt` (explicitly mapping `MediaExtractor.SAMPLE_FLAG_*` to `MediaCodec.BUFFER_FLAG_*`).
-- Fixed `UnusedMaterial3ScaffoldPaddingParameter` in `MainActivity.kt`.
-- Fixed all 3 `AutoMirrored` icon deprecation warnings in `LibraryScreen.kt` and `MediaPreviewSheet.kt`.
-- Remaining 3 `MissingPermission` notices in `DownloadNotificationHelper.kt` are static-analysis false positives from `NotificationManagerCompat.notify(...)` being guarded inside helper method `canPostNotifications()` (which explicitly checks `Manifest.permission.POST_NOTIFICATIONS` on Android 13+).
-
-## 5. Live Network Endpoint Verification
-- Official YouTube oEmbed API (`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=jNQXAC9IVRw&format=json`): **200 OK** (returned real title `"Me at the zoo"`, author `"jawed"`, and thumbnail URL).
-
-## 6. Features Requiring External Credentials or On-Device Manual Testing
-- **Manual UI/Device QA (no ADB/emulator attached in this Termux container):** Interactive splash animation, theme switching across all 8 palettes, Android Share Sheet intake, runtime permission dialogs, Media3 video/audio playback UI, real device file download pause/resume, and local MP3/M4A/frame extraction should be smoke-tested directly by installing `output/VYLO-v1.0.0.apk` on your Android device (Android 15, CPH2413).
-- **Optional External Credentials (never hardcoded):**
-  - YouTube Data API v3 key (for full descriptions, durations, and tags).
-  - Meta / Instagram oEmbed Access Token (for official Instagram metadata/covers).
-  - Authorized HTTPS backend URL (for permitted video/audio streams from YouTube/Instagram).
-  - Release signing keystore (not provided; deliverable is an installable debug-signed APK).
+## Live Checks & Blockers
+- Meta Graph `v25.0` tokenless `instagram_oembed`: Confirmed live endpoint (no access token required).
+- YouTube official oEmbed: Confirmed live (`200 OK`).
+- YouTube Data API v3 key check: Returned `"Permission denied on the service."` — YouTube Data API v3 must be enabled on the Google Cloud project before placing the key into Render's `YOUTUBE_API_KEY` environment variable (never embedded in the APK/repo).
+- Render deployment blocker: No Render CLI/account session is present in this Termux environment, so no fake backend URL was invented. Deploy directly via `render.yaml` on Render's free tier and pass `-PvyloBackendUrl=https://<service>.onrender.com` if baking in a default URL.

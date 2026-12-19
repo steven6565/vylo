@@ -1,6 +1,8 @@
 package com.vylo.downloader.download
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
@@ -358,17 +360,40 @@ class DownloadEngine(
                     }
                 }
 
-                // Atomically commit into Android MediaStore
+                // Real image format conversion when user asks for PNG on a JPEG/WebP thumbnail
                 val category = runCatching { MediaCategory.valueOf(item.category) }.getOrDefault(MediaCategory.VIDEOS)
+                var fileToSave = partFile
+                var tempConvertedPng: java.io.File? = null
+                if (item.extension.equals("png", ignoreCase = true) &&
+                    category in setOf(MediaCategory.THUMBNAILS, MediaCategory.COVERS, MediaCategory.IMAGES)
+                ) {
+                    val serverMime = resp.header("Content-Type")?.lowercase().orEmpty()
+                    if (serverMime.contains("jpeg") || serverMime.contains("jpg") || serverMime.contains("webp")) {
+                        val bmp = BitmapFactory.decodeFile(partFile.absolutePath)
+                        if (bmp != null) {
+                            val pngFile = java.io.File.createTempFile("vylo_png_", ".png", context.cacheDir)
+                            FileOutputStream(pngFile).use { fos ->
+                                bmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                                fos.flush()
+                            }
+                            bmp.recycle()
+                            fileToSave = pngFile
+                            tempConvertedPng = pngFile
+                        }
+                    }
+                }
+
+                // Atomically commit into Android MediaStore
                 val savedUri = storageManager.saveFileToMediaStore(
-                    sourceFile = partFile,
+                    sourceFile = fileToSave,
                     displayName = item.fileName,
                     mimeType = item.mimeType,
                     category = category,
                     rootLabel = settings.downloadDirectoryLabel
                 )
+                val finalSize = fileToSave.length().takeIf { it > 0L } ?: downloaded.coerceAtLeast(0L)
+                tempConvertedPng?.delete()
                 partFile.delete()
-                val finalSize = if (downloaded > 0L) downloaded else totalBytes.coerceAtLeast(0L)
                 downloadDao.markCompleted(downloadId, savedUri.toString(), finalSize)
                 notificationHelper.showCompleted(downloadId, item.title, finalSize, settings.notificationsEnabled)
             }

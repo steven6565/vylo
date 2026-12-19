@@ -35,6 +35,7 @@ import com.vylo.downloader.player.PlaybackUiState
 import com.vylo.downloader.provider.authorized.AuthorizedBackendClient
 import com.vylo.downloader.provider.authorized.BackendConnectionStatus
 import com.vylo.downloader.storage.StorageManager
+import com.vylo.downloader.update.ApkDownloadState
 import com.vylo.downloader.update.UpdateCheckResult
 import com.vylo.downloader.update.UpdateManager
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -115,6 +116,9 @@ class MainViewModel(
     private val _backendStatus = MutableStateFlow<BackendConnectionStatus>(BackendConnectionStatus.NotConfigured)
     val backendStatus: StateFlow<BackendConnectionStatus> = _backendStatus.asStateFlow()
 
+    private val _apkDownloadState = MutableStateFlow<ApkDownloadState>(ApkDownloadState.Idle)
+    val apkDownloadState: StateFlow<ApkDownloadState> = _apkDownloadState.asStateFlow()
+
     private val _cacheSizeBytes = MutableStateFlow(0L)
     val cacheSizeBytes: StateFlow<Long> = _cacheSizeBytes.asStateFlow()
 
@@ -125,10 +129,16 @@ class MainViewModel(
         refreshCacheSize()
         // Resume queued items if any survived app restart
         downloadEngine.triggerQueueProcessing()
-        // Automatically test configured backend connection on launch
+        // Auto-initialize configured backend health & silent GitHub Release check
         viewModelScope.launch {
             val url = preferencesManager.settings.first().authorizedBackendUrl
-            if (url.isNotBlank()) testBackendConnection(url)
+            if (url.isNotBlank()) testBackendConnection(url, silent = true)
+        }
+        viewModelScope.launch {
+            val res = updateManager.checkForUpdates(BuildConfig.VERSION_NAME, BuildConfig.GITHUB_UPDATE_REPO)
+            if (res is UpdateCheckResult.UpdateAvailable) {
+                _updateResult.value = res
+            }
         }
     }
 
@@ -339,7 +349,7 @@ class MainViewModel(
         }
     }
 
-    fun testBackendConnection(urlOverride: String? = null) = viewModelScope.launch {
+    fun testBackendConnection(urlOverride: String? = null, silent: Boolean = false) = viewModelScope.launch {
         val target = (urlOverride ?: settings.value.authorizedBackendUrl).trim()
         if (target.isBlank()) {
             _backendStatus.value = BackendConnectionStatus.NotConfigured
@@ -348,13 +358,52 @@ class MainViewModel(
         _backendStatus.value = BackendConnectionStatus.Testing
         val status = backendClient.checkHealth(target)
         _backendStatus.value = status
-        when (status) {
-            is BackendConnectionStatus.Connected ->
-                emitToast("Backend connected (${status.latencyMs}ms · v${status.version})")
-            is BackendConnectionStatus.Failed ->
-                emitToast("Backend error: ${status.message}")
-            else -> Unit
+        if (!silent) {
+            when (status) {
+                is BackendConnectionStatus.Connected ->
+                    emitToast("Smart engine connected (${status.latencyMs}ms)")
+                is BackendConnectionStatus.Failed ->
+                    emitToast("Engine offline — using direct official endpoints")
+                else -> Unit
+            }
         }
+    }
+
+    fun checkForUpdates() = viewModelScope.launch {
+        _checkingUpdate.value = true
+        _apkDownloadState.value = ApkDownloadState.Idle
+        _updateResult.value = updateManager.checkForUpdates(BuildConfig.VERSION_NAME, BuildConfig.GITHUB_UPDATE_REPO)
+        _checkingUpdate.value = false
+    }
+
+    fun downloadUpdateApk(context: android.content.Context, info: UpdateCheckResult.UpdateAvailable) {
+        val url = info.apkDownloadUrl ?: return
+        viewModelScope.launch {
+            _apkDownloadState.value = ApkDownloadState.Downloading(0f, 0L, info.apkSizeBytes ?: -1L)
+            val result = updateManager.downloadUpdateApk(
+                context = context,
+                downloadUrl = url,
+                version = info.version,
+                expectedSizeBytes = info.apkSizeBytes,
+                onProgress = { pct, done, total ->
+                    _apkDownloadState.value = ApkDownloadState.Downloading(pct, done, total)
+                }
+            )
+            _apkDownloadState.value = result
+        }
+    }
+
+    fun installDownloadedUpdate(context: android.content.Context, apkFile: java.io.File) {
+        runCatching {
+            context.startActivity(updateManager.createInstallIntent(context, apkFile))
+        }.onFailure {
+            emitToast("Enable 'Install unknown apps' permission for VYLO to update.")
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _updateResult.value = null
+        _apkDownloadState.value = ApkDownloadState.Idle
     }
 
     fun refreshCacheSize() = viewModelScope.launch {
@@ -371,17 +420,6 @@ class MainViewModel(
         downloadDao.clearHistory()
         historyDao.clearAll()
         emitToast("Cleared download & link history")
-    }
-
-    fun checkForUpdates() = viewModelScope.launch {
-        _checkingUpdate.value = true
-        val repo = settings.value.githubUpdateRepo
-        _updateResult.value = updateManager.checkForUpdates(BuildConfig.VERSION_NAME, repo)
-        _checkingUpdate.value = false
-    }
-
-    fun dismissUpdateDialog() {
-        _updateResult.value = null
     }
 
     fun emitToast(message: String) {

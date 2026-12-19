@@ -1,5 +1,6 @@
 package com.vylo.downloader.ui.settings
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
@@ -27,16 +28,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -57,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -72,7 +76,9 @@ import com.vylo.downloader.provider.authorized.BackendConnectionStatus
 import com.vylo.downloader.theme.LocalVyloColors
 import com.vylo.downloader.theme.paletteColorsFor
 import com.vylo.downloader.ui.components.GlassCard
+import com.vylo.downloader.update.ApkDownloadState
 import com.vylo.downloader.update.UpdateCheckResult
+import java.io.File
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -81,6 +87,8 @@ fun SettingsScreen(
     cacheSizeBytes: Long,
     checkingUpdate: Boolean,
     updateResult: UpdateCheckResult?,
+    apkDownloadState: ApkDownloadState,
+    backendStatus: BackendConnectionStatus,
     onPalette: (AppThemePalette) -> Unit,
     onThemeMode: (ThemeMode) -> Unit,
     onBubbles: (Boolean) -> Unit,
@@ -94,21 +102,16 @@ fun SettingsScreen(
     onConcurrent: (Int) -> Unit,
     onWifiOnly: (Boolean) -> Unit,
     onNotifications: (Boolean) -> Unit,
-    onGithubRepo: (String) -> Unit,
-    onYoutubeKey: (String) -> Unit,
-    onInstagramToken: (String) -> Unit,
-    onBackendUrl: (String) -> Unit,
-    backendStatus: BackendConnectionStatus,
-    onTestBackend: () -> Unit,
     onClearCache: () -> Unit,
     onClearHistory: () -> Unit,
     onCheckUpdates: () -> Unit,
+    onDownloadUpdate: (Context, UpdateCheckResult.UpdateAvailable) -> Unit,
+    onInstallUpdate: (Context, File) -> Unit,
     onDismissUpdate: () -> Unit
 ) {
     val colors = LocalVyloColors.current
     val context = LocalContext.current
 
-    var showApiDialog by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showLicensesDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
@@ -124,7 +127,7 @@ fun SettingsScreen(
         item {
             Column {
                 Text("Settings", style = MaterialTheme.typography.headlineLarge, color = colors.onBackground)
-                Text("Personalize VYLO, downloads & API integrations", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceMuted)
+                Text("Customize appearance, downloads & app preferences", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceMuted)
             }
         }
 
@@ -282,67 +285,23 @@ fun SettingsScreen(
             }
         }
 
-        // Optional API Configuration & Live Backend Status (zero hardcoded secrets!)
+        // Clean, zero-config Smart Media Engine status (no manual API key clutter!)
         item {
-            GlassCard(cornerRadius = 20.dp, padding = PaddingValues(16.dp), onClick = { showApiDialog = true }) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Key, contentDescription = null, tint = colors.tertiary)
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text("API & FastAPI Backend", style = MaterialTheme.typography.titleMedium, color = colors.onBackground)
-                                Text("Optional Render URL, YouTube key & Meta token", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceMuted)
-                            }
+            GlassCard(cornerRadius = 20.dp, padding = PaddingValues(16.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = colors.tertiary)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Smart Media Engine", style = MaterialTheme.typography.titleMedium, color = colors.onBackground)
+                        val summary = when (backendStatus) {
+                            is BackendConnectionStatus.Connected -> "Auto-configured · Cloud engine online (${backendStatus.latencyMs}ms)"
+                            is BackendConnectionStatus.Testing -> "Checking available providers…"
+                            is BackendConnectionStatus.Failed -> "Auto-switched to direct official endpoints"
+                            BackendConnectionStatus.NotConfigured -> "Ready · Automatic direct providers active"
                         }
-                        Text("Configure", style = MaterialTheme.typography.labelLarge, color = colors.primary)
+                        Text(summary, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceMuted)
                     }
-                    when (backendStatus) {
-                        is BackendConnectionStatus.Connected -> {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    "Online v${backendStatus.version} (${backendStatus.latencyMs}ms) · IG: ${backendStatus.instagramMode} · YT: ${backendStatus.youtubeMode}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.success,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                TextButton(onClick = onTestBackend) { Text("Re-test", color = colors.tertiary) }
-                            }
-                        }
-                        is BackendConnectionStatus.Testing -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = colors.tertiary)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Testing backend connection…", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceMuted)
-                            }
-                        }
-                        is BackendConnectionStatus.Failed -> {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    "Offline: ${backendStatus.message}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.error,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                TextButton(onClick = onTestBackend) { Text("Retry", color = colors.tertiary) }
-                            }
-                        }
-                        BackendConnectionStatus.NotConfigured -> {
-                            Text(
-                                "Direct mode active · Meta v25.0 tokenless oEmbed & YouTube oEmbed enabled",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onSurfaceMuted
-                            )
-                        }
-                    }
+                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = colors.success, modifier = Modifier.size(20.dp))
                 }
             }
         }
@@ -434,42 +393,6 @@ fun SettingsScreen(
         )
     }
 
-    // Optional API & Backend Config Dialog
-    if (showApiDialog) {
-        var ytKey by remember { mutableStateOf(settings.youtubeApiKey) }
-        var igToken by remember { mutableStateOf(settings.instagramAccessToken) }
-        var backend by remember { mutableStateOf(settings.authorizedBackendUrl) }
-        var repo by remember { mutableStateOf(settings.githubUpdateRepo) }
-        AlertDialog(
-            onDismissRequest = { showApiDialog = false },
-            containerColor = colors.surface,
-            title = { Text("API & Update Configuration", color = colors.onBackground) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "Stored locally on-device only. Never hardcoded inside the APK. Leave blank to use standard public oEmbed & direct HTTPS links.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceMuted
-                    )
-                    OutlinedTextField(value = ytKey, onValueChange = { ytKey = it }, label = { Text("YouTube Data API v3 Key") }, singleLine = true)
-                    OutlinedTextField(value = igToken, onValueChange = { igToken = it }, label = { Text("Meta oEmbed Access Token") }, singleLine = true)
-                    OutlinedTextField(value = backend, onValueChange = { backend = it }, label = { Text("Authorized Backend HTTPS URL") }, singleLine = true)
-                    OutlinedTextField(value = repo, onValueChange = { repo = it }, label = { Text("GitHub Update Repo (owner/repo)") }, singleLine = true)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    onYoutubeKey(ytKey)
-                    onInstagramToken(igToken)
-                    onBackendUrl(backend)
-                    onGithubRepo(repo)
-                    showApiDialog = false
-                }) { Text("Save", color = colors.primary) }
-            },
-            dismissButton = { TextButton(onClick = { showApiDialog = false }) { Text("Cancel", color = colors.onSurfaceMuted) } }
-        )
-    }
-
     if (showPrivacyDialog) {
         AlertDialog(
             onDismissRequest = { showPrivacyDialog = false },
@@ -478,7 +401,7 @@ fun SettingsScreen(
             text = {
                 Text(
                     "VYLO collects zero personal data, includes no trackers, no analytics SDKs, and no advertisements. " +
-                        "Clipboard content is read strictly after you tap Paste Link. All optional API keys and download history stay locally on your device. " +
+                        "Clipboard content is read strictly after you tap Paste Link. Download history and preferences remain locally on your device. " +
                         "VYLO uses HTTPS exclusively and never bypasses authentication, DRM, or platform restrictions.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceMuted
@@ -498,8 +421,7 @@ fun SettingsScreen(
                     "• Jetpack Compose, Material 3, Room, DataStore, WorkManager, Media3 — Apache 2.0\n" +
                         "• Kotlin Coroutines & Koin DI — Apache 2.0\n" +
                         "• OkHttp, Retrofit, Gson, Coil — Apache 2.0\n" +
-                        "• jump3r (pure-Java LAME MP3 encoder) — LGPL v2.1+\n\n" +
-                        "Full license notices are available in the project repository.",
+                        "• jump3r (pure-Java LAME MP3 encoder) — LGPL v2.1+",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceMuted
                 )
@@ -508,27 +430,40 @@ fun SettingsScreen(
         )
     }
 
+    // About + read-only Developer Diagnostics (separated from normal settings)
     if (showAboutDialog) {
+        val diagText = when (backendStatus) {
+            is BackendConnectionStatus.Connected -> "Cloud v${backendStatus.version} (${backendStatus.latencyMs}ms) · IG=${backendStatus.instagramMode} · YT=${backendStatus.youtubeMode}"
+            is BackendConnectionStatus.Failed -> "Fallback direct mode (${backendStatus.message})"
+            BackendConnectionStatus.Testing -> "Checking…"
+            BackendConnectionStatus.NotConfigured -> "Direct official endpoints (YouTube oEmbed · Meta v25.0 tokenless)"
+        }
         AlertDialog(
             onDismissRequest = { showAboutDialog = false },
             containerColor = colors.surface,
             title = { Text("VYLO – Media Downloader", color = colors.onBackground) },
             text = {
-                Text(
-                    "Version: ${BuildConfig.VERSION_NAME}\n" +
-                        "Package: ${BuildConfig.APPLICATION_ID}\n" +
-                        "Developer: ${BuildConfig.APP_DEVELOPER}\n" +
-                        "Tagline: ${BuildConfig.APP_TAGLINE}\n\n" +
-                        "Built natively with Kotlin, Jetpack Compose, Material 3, Media3, Room, WorkManager, and OkHttp.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceMuted
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Version: ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})\n" +
+                            "Package: ${BuildConfig.APPLICATION_ID}\n" +
+                            "Developer: ${BuildConfig.APP_DEVELOPER}\n" +
+                            "Tagline: ${BuildConfig.APP_TAGLINE}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onBackground
+                    )
+                    Text(
+                        "Diagnostics: $diagText",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceMuted
+                    )
+                }
             },
             confirmButton = { TextButton(onClick = { showAboutDialog = false }) { Text("Done", color = colors.primary) } }
         )
     }
 
-    // Verified Update Check Dialog
+    // Automatic In-App Update Popup with Download Progress & Integrity Verification
     updateResult?.let { result ->
         AlertDialog(
             onDismissRequest = onDismissUpdate,
@@ -544,26 +479,60 @@ fun SettingsScreen(
                 )
             },
             text = {
-                Text(
-                    when (result) {
-                        is UpdateCheckResult.UpdateAvailable -> result.releaseNotes
-                        is UpdateCheckResult.UpToDate -> "VYLO v${result.currentVersion} is the latest verified stable release."
-                        is UpdateCheckResult.Error -> result.message
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceMuted
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        when (result) {
+                            is UpdateCheckResult.UpdateAvailable -> result.releaseNotes
+                            is UpdateCheckResult.UpToDate -> "VYLO v${result.currentVersion} is the latest stable release."
+                            is UpdateCheckResult.Error -> result.message
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceMuted
+                    )
+                    when (apkDownloadState) {
+                        is ApkDownloadState.Downloading -> {
+                            LinearProgressIndicator(
+                                progress = { apkDownloadState.progress },
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
+                                color = colors.primary
+                            )
+                            Text(
+                                "${(apkDownloadState.progress * 100).toInt()}% · ${TextTools.formatBytes(apkDownloadState.downloadedBytes)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.tertiary
+                            )
+                        }
+                        is ApkDownloadState.ReadyToInstall -> {
+                            Text("APK verified & ready to install.", style = MaterialTheme.typography.labelMedium, color = colors.success)
+                        }
+                        is ApkDownloadState.Failed -> {
+                            Text(apkDownloadState.message, style = MaterialTheme.typography.labelSmall, color = colors.error)
+                        }
+                        ApkDownloadState.Idle -> Unit
+                    }
+                }
             },
             confirmButton = {
-                if (result is UpdateCheckResult.UpdateAvailable) {
-                    TextButton(onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(result.htmlUrl)))
+                when {
+                    result is UpdateCheckResult.UpdateAvailable && apkDownloadState is ApkDownloadState.ReadyToInstall -> {
+                        TextButton(onClick = { onInstallUpdate(context, apkDownloadState.apkFile) }) {
+                            Text("Install Now", color = colors.success, fontWeight = FontWeight.Bold)
                         }
-                        onDismissUpdate()
-                    }) { Text("Open Release", color = colors.primary) }
-                } else {
-                    TextButton(onClick = onDismissUpdate) { Text("OK", color = colors.primary) }
+                    }
+                    result is UpdateCheckResult.UpdateAvailable && apkDownloadState !is ApkDownloadState.Downloading && result.apkDownloadUrl != null -> {
+                        TextButton(onClick = { onDownloadUpdate(context, result) }) {
+                            Text("Download Update", color = colors.primary, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    result is UpdateCheckResult.UpdateAvailable && result.apkDownloadUrl == null -> {
+                        TextButton(onClick = {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(result.htmlUrl))) }
+                            onDismissUpdate()
+                        }) { Text("Open Release", color = colors.primary) }
+                    }
+                    result !is UpdateCheckResult.UpdateAvailable -> {
+                        TextButton(onClick = onDismissUpdate) { Text("OK", color = colors.primary) }
+                    }
                 }
             },
             dismissButton = {
@@ -576,7 +545,7 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SectionHeader(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+private fun SectionHeader(title: String, icon: ImageVector) {
     val colors = LocalVyloColors.current
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, contentDescription = null, tint = colors.primary, modifier = Modifier.size(20.dp))

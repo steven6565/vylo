@@ -56,7 +56,7 @@ data class UserSettings(
     val githubUpdateRepo: String = BuildConfig.GITHUB_UPDATE_REPO,
     val youtubeApiKey: String = "",
     val instagramAccessToken: String = "",
-    val authorizedBackendUrl: String = ""
+    val authorizedBackendUrl: String = BuildConfig.DEFAULT_BACKEND_URL
 )
 
 class PreferencesManager(private val context: Context) {
@@ -105,7 +105,8 @@ class PreferencesManager(private val context: Context) {
                 ?: BuildConfig.GITHUB_UPDATE_REPO,
             youtubeApiKey = prefs[Keys.YOUTUBE_API_KEY] ?: "",
             instagramAccessToken = prefs[Keys.INSTAGRAM_TOKEN] ?: "",
-            authorizedBackendUrl = prefs[Keys.AUTHORIZED_BACKEND] ?: ""
+            authorizedBackendUrl = prefs[Keys.AUTHORIZED_BACKEND]?.ifBlank { BuildConfig.DEFAULT_BACKEND_URL }
+                ?: BuildConfig.DEFAULT_BACKEND_URL
         )
     }
 

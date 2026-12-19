@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.2.0] — 2026-12-19
+### Added
+- **Redesigned `MediaPreviewSheet`:** Three animated tabs (`VIDEO | AUDIO | THUMBNAIL`) with real available format chips, JPG/PNG thumbnail conversion (genuine PNG re-encoding on-device), compact availability banners, Watch Official player button, and direct **Import Owned Video → MP3/M4A/AAC** workflow.
+- **Automatic Zero-Config Settings:** Removed manual API key, token, backend URL, and GitHub repo entry dialogs from user-facing Settings. Replaced with an auto-initialized **Smart Media Engine** status card and read-only diagnostics inside **About VYLO**.
+- **In-App GitHub Releases Updater:** Permanently bound to `steven6565/vylo` with silent startup check, live APK download progress bar, ZIP/APK magic-byte & size integrity verification, and user-confirmed installation.
+- **Upgraded FastAPI Backend (`v1.2.0`):** Added bounded LRU TTL response cache, per-IP sliding-window rate limiter, automatic transient retry with exponential backoff, format validation, and public non-secret `/api/v1/config` endpoint.
+- Compact, friendly availability notices replacing oversized technical warning boxes.
+
+### Preserved
+- Exact package name (`com.vylo.downloader`), original signing key compatibility, liquid-glass UI, logo, themes, and animations.
+
 ## [1.1.0] — 2026-12-19
 ### Added
 - Lightweight Python **FastAPI** backend (`backend/`) ready for **Render's free hosting plan** (`render.yaml`, `requirements.txt`, `.env.example`, `backend/README.md`, `backend/test_backend.py`).

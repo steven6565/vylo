@@ -186,15 +186,7 @@ class YouTubeMetadataProvider(
             ?: primaryThumb
             ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
 
-        val notice = buildString {
-            append("YouTube API policy: direct offline video/audio ripping is disabled without an authorized downloadable source.")
-            if (youtubeApiKey.isBlank()) {
-                append(" Add your optional YouTube Data API v3 key in Settings for full descriptions, durations, and hashtags.")
-            }
-            if (authorizedBackendUrl.isBlank()) {
-                append(" You can save thumbnails, copy metadata, open the official player, or import user-owned videos in Tools.")
-            }
-        }
+        val notice = "Official metadata & HD thumbnails ready."
 
         AnalysisResult.Success(
             MediaItemMetadata(
