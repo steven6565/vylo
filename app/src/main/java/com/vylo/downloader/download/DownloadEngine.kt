@@ -1,0 +1,430 @@
+package com.vylo.downloader.download
+
+import android.content.Context
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.vylo.downloader.R
+import com.vylo.downloader.data.DownloadDao
+import com.vylo.downloader.data.DownloadEntity
+import com.vylo.downloader.data.PreferencesManager
+import com.vylo.core.DownloadStatus
+import com.vylo.core.FormatCategory
+import com.vylo.core.MediaCategory
+import com.vylo.core.MediaFormatOption
+import com.vylo.core.Platform
+import com.vylo.core.TextTools
+import com.vylo.downloader.storage.StorageManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.UnknownHostException
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import androidx.core.app.NotificationCompat
+import android.content.pm.ServiceInfo
+import android.os.Build
+
+sealed class EnqueueResult {
+    data class Enqueued(val entity: DownloadEntity) : EnqueueResult()
+    data class Duplicate(val existing: DownloadEntity) : EnqueueResult()
+    data class Error(val message: String) : EnqueueResult()
+}
+
+/**
+ * Production download engine supporting:
+ * - Concurrent queue limits
+ * - Real HTTP Range pause & resume with ETag validation
+ * - Duplicate URL detection
+ * - Filename sanitization
+ * - Low-storage & Wi-Fi-only checks
+ * - Live speed, progress, ETA persisted in Room
+ * - Atomic MediaStore publishing
+ * - Real Android notifications
+ * - Interrupted-download recovery
+ */
+class DownloadEngine(
+    private val context: Context,
+    private val downloadDao: DownloadDao,
+    private val preferencesManager: PreferencesManager,
+    private val storageManager: StorageManager,
+    private val okHttpClient: OkHttpClient,
+    private val notificationHelper: DownloadNotificationHelper
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val queueMutex = Mutex()
+
+    init {
+        // Recover interrupted downloads from previous process kill cleanly
+        scope.launch {
+            downloadDao.pauseAllInterrupted()
+        }
+    }
+
+    suspend fun enqueueFormat(
+        sourceUrl: String,
+        title: String,
+        platform: Platform,
+        creatorName: String?,
+        thumbnailUrl: String?,
+        durationSeconds: Long?,
+        format: MediaFormatOption,
+        allowDuplicate: Boolean = false
+    ): EnqueueResult {
+        if (!format.url.startsWith("https://", ignoreCase = true)) {
+            return EnqueueResult.Error("Only HTTPS authorized download sources are supported.")
+        }
+
+        if (!allowDuplicate) {
+            val existing = downloadDao.findByDownloadUrl(format.url)
+            if (existing != null) {
+                return EnqueueResult.Duplicate(existing)
+            }
+        }
+
+        val settings = preferencesManager.settings.first()
+        val expectedBytes = format.fileSizeBytes ?: -1L
+        if (!storageManager.hasEnoughStorage(expectedBytes)) {
+            return EnqueueResult.Error("Not enough free storage space to safely save this file.")
+        }
+
+        val category = when (format.category) {
+            FormatCategory.VIDEO -> MediaCategory.VIDEOS
+            FormatCategory.AUDIO -> MediaCategory.MUSIC
+            FormatCategory.COVER -> MediaCategory.COVERS
+            FormatCategory.THUMBNAIL -> MediaCategory.THUMBNAILS
+            FormatCategory.PHOTO -> MediaCategory.IMAGES
+        }
+
+        val safeName = TextTools.sanitizeFilename(
+            rawName = title,
+            defaultExtension = format.extension
+        )
+        val relPath = storageManager.relativePathForCategory(category, settings.downloadDirectoryLabel)
+
+        val entity = DownloadEntity(
+            id = UUID.randomUUID().toString(),
+            sourceUrl = sourceUrl,
+            downloadUrl = format.url,
+            title = title.ifBlank { safeName.substringBeforeLast('.') },
+            fileName = safeName,
+            relativePath = relPath,
+            contentUri = null,
+            mimeType = format.mimeType,
+            extension = format.extension,
+            platform = platform.name,
+            category = category.name,
+            creatorName = creatorName,
+            thumbnailUrl = thumbnailUrl,
+            totalBytes = expectedBytes,
+            downloadedBytes = 0L,
+            speedBytesPerSec = 0L,
+            status = DownloadStatus.QUEUED.name,
+            qualityLabel = format.qualityTag ?: format.label,
+            durationSeconds = durationSeconds
+        )
+
+        downloadDao.insert(entity)
+        triggerQueueProcessing()
+        return EnqueueResult.Enqueued(entity)
+    }
+
+    fun triggerQueueProcessing() {
+        scope.launch {
+            queueMutex.withLock {
+                val settings = preferencesManager.settings.first()
+                val maxConcurrent = settings.concurrentDownloads.coerceIn(1, 5)
+                val currentlyRunning = activeJobs.entries.count { it.value.isActive }
+                val availableSlots = maxConcurrent - currentlyRunning
+                if (availableSlots <= 0) return@withLock
+
+                val queued = downloadDao.getQueued().take(availableSlots)
+                for (item in queued) {
+                    if (activeJobs[item.id]?.isActive == true) continue
+                    val job = scope.launch { executeDownload(item.id) }
+                    activeJobs[item.id] = job
+                    job.invokeOnCompletion {
+                        activeJobs.remove(item.id)
+                        triggerQueueProcessing()
+                    }
+                }
+            }
+        }
+        // Schedule WorkManager keep-alive if there is pending work
+        runCatching {
+            val req = OneTimeWorkRequestBuilder<DownloadWorker>().build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                "vylo_download_queue",
+                ExistingWorkPolicy.KEEP,
+                req
+            )
+        }
+    }
+
+    suspend fun pause(downloadId: String) {
+        activeJobs[downloadId]?.cancel()
+        activeJobs.remove(downloadId)
+        downloadDao.updateStatus(downloadId, DownloadStatus.PAUSED.name)
+        notificationHelper.cancel(downloadId)
+        triggerQueueProcessing()
+    }
+
+    suspend fun resume(downloadId: String) {
+        val entity = downloadDao.getById(downloadId) ?: return
+        if (entity.status == DownloadStatus.COMPLETED.name) return
+        downloadDao.updateStatus(downloadId, DownloadStatus.QUEUED.name, errorMessage = null)
+        triggerQueueProcessing()
+    }
+
+    suspend fun retry(downloadId: String) {
+        val entity = downloadDao.getById(downloadId) ?: return
+        if (entity.status == DownloadStatus.FAILED.name || entity.status == DownloadStatus.CANCELLED.name) {
+            storageManager.deleteTempPart(downloadId)
+            downloadDao.updateProgress(downloadId, 0L, entity.totalBytes, 0L, entity.supportsResume, null)
+            downloadDao.updateStatus(downloadId, DownloadStatus.QUEUED.name, errorMessage = null)
+            triggerQueueProcessing()
+        }
+    }
+
+    suspend fun cancel(downloadId: String) {
+        activeJobs[downloadId]?.cancel()
+        activeJobs.remove(downloadId)
+        storageManager.deleteTempPart(downloadId)
+        downloadDao.updateStatus(downloadId, DownloadStatus.CANCELLED.name)
+        notificationHelper.cancel(downloadId)
+        triggerQueueProcessing()
+    }
+
+    suspend fun deleteEntry(entity: DownloadEntity, deleteFileFromStorage: Boolean) {
+        activeJobs[entity.id]?.cancel()
+        activeJobs.remove(entity.id)
+        storageManager.deleteTempPart(entity.id)
+        notificationHelper.cancel(entity.id)
+        if (deleteFileFromStorage) {
+            storageManager.deleteMediaEntry(entity.contentUri)
+        }
+        downloadDao.delete(entity)
+    }
+
+    internal suspend fun executeDownload(downloadId: String) {
+        val item = downloadDao.getById(downloadId) ?: return
+        val settings = preferencesManager.settings.first()
+
+        // Network checks
+        if (!storageManager.isNetworkConnected()) {
+            fail(item, "No internet connection. Tap Retry once online.", settings.notificationsEnabled)
+            return
+        }
+        if (settings.wifiOnly && !storageManager.isWifiConnected()) {
+            downloadDao.updateStatus(
+                downloadId,
+                DownloadStatus.PAUSED.name,
+                errorMessage = "Waiting for Wi-Fi (Wi-Fi-only mode enabled)."
+            )
+            return
+        }
+
+        val partFile = storageManager.getTempPartFile(downloadId)
+        var existingBytes = if (partFile.exists()) partFile.length() else 0L
+        var currentETag = item.eTag
+
+        downloadDao.updateStatus(downloadId, DownloadStatus.DOWNLOADING.name, errorMessage = null)
+
+        val reqBuilder = Request.Builder().url(item.downloadUrl)
+        if (existingBytes > 0L) {
+            reqBuilder.header("Range", "bytes=$existingBytes-")
+            if (!currentETag.isNullOrBlank()) {
+                reqBuilder.header("If-Range", currentETag)
+            }
+        }
+
+        try {
+            okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                when {
+                    resp.code == 401 || resp.code == 403 -> {
+                        fail(item, "Access denied or download link expired.", settings.notificationsEnabled)
+                        return
+                    }
+                    resp.code == 404 || resp.code == 410 -> {
+                        fail(item, "Media unavailable or link expired (HTTP ${resp.code}).", settings.notificationsEnabled)
+                        return
+                    }
+                    resp.code == 416 -> {
+                        // Range not satisfiable -> restart cleanly
+                        partFile.delete()
+                        existingBytes = 0L
+                        downloadDao.updateProgress(downloadId, 0L, item.totalBytes, 0L, false, null)
+                        fail(item, "Server reset byte range. Tap Retry to restart cleanly.", settings.notificationsEnabled)
+                        return
+                    }
+                    resp.code == 429 -> {
+                        fail(item, "Rate-limited by server. Please retry shortly.", settings.notificationsEnabled)
+                        return
+                    }
+                    !resp.isSuccessful -> {
+                        fail(item, "Server returned HTTP ${resp.code}.", settings.notificationsEnabled)
+                        return
+                    }
+                }
+
+                val isPartial = resp.code == 206
+                val acceptRanges = resp.header("Accept-Ranges")?.equals("bytes", ignoreCase = true) == true
+                val supportsResume = isPartial || acceptRanges
+                currentETag = resp.header("ETag") ?: currentETag
+
+                // If server ignored Range header and sent full 200, restart file from 0
+                if (existingBytes > 0L && !isPartial) {
+                    existingBytes = 0L
+                }
+
+                val body = resp.body ?: run {
+                    fail(item, "Empty response body from server.", settings.notificationsEnabled)
+                    return
+                }
+
+                val bodyLen = body.contentLength()
+                val totalBytes = when {
+                    isPartial -> parseTotalFromContentRange(resp.header("Content-Range"))
+                        ?: if (bodyLen > 0L) existingBytes + bodyLen else -1L
+                    bodyLen > 0L -> bodyLen
+                    else -> item.totalBytes
+                }
+
+                val remainingCheck = if (totalBytes > 0L) (totalBytes - existingBytes).coerceAtLeast(0L) else -1L
+                if (!storageManager.hasEnoughStorage(remainingCheck)) {
+                    fail(item, "Insufficient storage space on device.", settings.notificationsEnabled)
+                    return
+                }
+
+                var downloaded = existingBytes
+                var windowBytes = 0L
+                var windowStart = System.currentTimeMillis()
+                var lastPersist = 0L
+                var speed = 0L
+
+                val buffer = ByteArray(64 * 1024)
+                body.byteStream().use { input ->
+                    FileOutputStream(partFile, isPartial && existingBytes > 0L).use { out ->
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            out.write(buffer, 0, read)
+                            downloaded += read
+                            windowBytes += read
+
+                            val now = System.currentTimeMillis()
+                            val elapsed = now - windowStart
+                            if (elapsed >= 400L) {
+                                speed = ((windowBytes * 1000L) / elapsed.coerceAtLeast(1L)).coerceAtLeast(0L)
+                                windowBytes = 0L
+                                windowStart = now
+                            }
+                            if (now - lastPersist >= 350L) {
+                                downloadDao.updateProgress(
+                                    id = downloadId,
+                                    downloaded = downloaded,
+                                    total = totalBytes,
+                                    speed = speed,
+                                    supportsResume = supportsResume,
+                                    eTag = currentETag,
+                                    updatedAt = now
+                                )
+                                notificationHelper.showProgress(
+                                    downloadId = downloadId,
+                                    title = item.title,
+                                    downloadedBytes = downloaded,
+                                    totalBytes = totalBytes,
+                                    speedBytesPerSec = speed,
+                                    enabled = settings.notificationsEnabled
+                                )
+                                lastPersist = now
+                            }
+                        }
+                        out.flush()
+                    }
+                }
+
+                // Atomically commit into Android MediaStore
+                val category = runCatching { MediaCategory.valueOf(item.category) }.getOrDefault(MediaCategory.VIDEOS)
+                val savedUri = storageManager.saveFileToMediaStore(
+                    sourceFile = partFile,
+                    displayName = item.fileName,
+                    mimeType = item.mimeType,
+                    category = category,
+                    rootLabel = settings.downloadDirectoryLabel
+                )
+                partFile.delete()
+                val finalSize = if (downloaded > 0L) downloaded else totalBytes.coerceAtLeast(0L)
+                downloadDao.markCompleted(downloadId, savedUri.toString(), finalSize)
+                notificationHelper.showCompleted(downloadId, item.title, finalSize, settings.notificationsEnabled)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: UnknownHostException) {
+            fail(item, "Internet connection lost. Tap Retry to continue.", settings.notificationsEnabled)
+        } catch (io: IOException) {
+            fail(item, io.localizedMessage ?: "Network transfer interrupted.", settings.notificationsEnabled)
+        } catch (e: Exception) {
+            fail(item, e.localizedMessage ?: "Unexpected error while saving file.", settings.notificationsEnabled)
+        }
+    }
+
+    private suspend fun fail(item: DownloadEntity, reason: String, notify: Boolean) {
+        downloadDao.updateStatus(item.id, DownloadStatus.FAILED.name, errorMessage = reason)
+        notificationHelper.showFailed(item.id, item.title, reason, notify)
+    }
+
+    private fun parseTotalFromContentRange(header: String?): Long? {
+        if (header.isNullOrBlank()) return null
+        val slash = header.lastIndexOf('/')
+        if (slash < 0 || slash == header.lastIndex) return null
+        return header.substring(slash + 1).trim().toLongOrNull()
+    }
+}
+
+class DownloadWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        return try {
+            setForeground(createForegroundInfo())
+            Result.success()
+        } catch (_: Exception) {
+            Result.success()
+        }
+    }
+
+    private fun createForegroundInfo(): ForegroundInfo {
+        val notification = NotificationCompat.Builder(
+            applicationContext,
+            DownloadNotificationHelper.CHANNEL_DOWNLOADS
+        )
+            .setSmallIcon(R.drawable.ic_stat_vylo)
+            .setContentTitle("VYLO Downloads")
+            .setContentText("Managing background transfer queue…")
+            .setOngoing(true)
+            .build()
+
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(9042, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            ForegroundInfo(9042, notification)
+        }
+    }
+}

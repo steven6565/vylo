@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: vylo-backend
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.11"
+      - key: YOUTUBE_API_KEY
+        sync: false
+      - key: INSTAGRAM_ACCESS_TOKEN
+        sync: false
+      - key: META_GRAPH_VERSION
+        value: "v25.0"
+      - key: ALLOWED_ORIGINS
+        value: "*"
+      - key: REQUEST_TIMEOUT_SECONDS
+        value: "12"
+      - key: AUTHORIZED_MEDIA_JSON
+        sync: false

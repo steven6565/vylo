@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">VYLO</string>
+    <string name="app_full_name">VYLO – Media Downloader</string>
+    <string name="app_tagline">Paste. Download. Enjoy.</string>
+    <string name="developer_name">Suhail Butt</string>
+    <string name="share_label">Open in VYLO</string>
+    <string name="download_channel_name">VYLO Downloads</string>
+    <string name="download_channel_desc">Real-time progress and completion notifications for media downloads</string>
+    <string name="convert_channel_name">VYLO Media Converter</string>
+    <string name="convert_channel_desc">Progress alerts for local video-to-audio conversions</string>
+</resources>

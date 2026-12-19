@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Deep midnight-purple base -->
+    <path android:pathData="M0,0H108V108H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108">
+                <item android:offset="0.0" android:color="#15102B" />
+                <item android:offset="0.55" android:color="#100E20" />
+                <item android:offset="1.0" android:color="#0C1428" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Ambient electric purple top-left aura -->
+    <path android:pathData="M0,0H108V108H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="26"
+                android:centerY="24"
+                android:gradientRadius="62">
+                <item android:offset="0.0" android:color="#598B5CF6" />
+                <item android:offset="0.55" android:color="#1F6366F1" />
+                <item android:offset="1.0" android:color="#00100E20" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Ambient cyan bottom-right aura -->
+    <path android:pathData="M0,0H108V108H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="84"
+                android:centerY="84"
+                android:gradientRadius="56">
+                <item android:offset="0.0" android:color="#4722D3EE" />
+                <item android:offset="0.6" android:color="#14EC4899" />
+                <item android:offset="1.0" android:color="#00100E20" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle top-right pink nebula -->
+    <path android:pathData="M0,0H108V108H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="82"
+                android:centerY="26"
+                android:gradientRadius="42">
+                <item android:offset="0.0" android:color="#33EC4899" />
+                <item android:offset="1.0" android:color="#00100E20" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>
